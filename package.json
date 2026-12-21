@@ -1,0 +1,29 @@
+{
+  "name": "knowledge-graph-everything",
+  "version": "0.1.0",
+  "description": "Build one canonical knowledge graph of a codebase and export it to Neo4j, Obsidian and other formats.",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=20.9.0" },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": { "kg": "dist/cli.js" },
+  "files": ["dist", "README.md", "LICENSE"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "agentdb": "3.10.1",
+    "commander": "^12.1.0",
+    "fast-glob": "^3.3.3",
+    "typescript": "~5.9.3",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "n3": "^2.13.12",
+    "vitest": "^3.2.0"
+  }
+}

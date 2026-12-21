@@ -34,3 +34,8 @@ Thumbs.db
 *.log
 .tmp/
 tmp/
+
+# knowledge graph output and local databases
+.kg/
+*.db
+.claude/settings.local.json
