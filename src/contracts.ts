@@ -1,0 +1,91 @@
+import type { Entity, Relationship, Unresolved, RelType } from './schema.js';
+
+export interface FileRecord {
+  path: string;
+  hash: string;
+  size: number;
+  language?: string;
+  mtimeMs?: number;
+}
+
+/** A reference extracted from one file, before cross-file resolution. */
+export interface RawRef {
+  type: RelType;
+  sourceId: string;
+  /** Module specifier or symbol text as written in the source. */
+  targetText: string;
+  line?: number;
+  evidence?: string;
+  metadata: Record<string, unknown>;
+}
+
+export interface Graph {
+  entities: Entity[];
+  relationships: Relationship[];
+  unresolved: Unresolved[];
+}
+
+export interface RunRecord {
+  startedAt: string;
+  finishedAt: string;
+  filesScanned: number;
+  filesChanged: number;
+  entities: number;
+  relationships: number;
+  unresolved: number;
+}
+
+export interface EntityFilter {
+  kind?: string;
+  file?: string;
+}
+export interface RelationshipFilter {
+  type?: RelType;
+  source?: string;
+  target?: string;
+}
+
+export interface GraphStore {
+  open(path: string): Promise<void>;
+  close(): Promise<void>;
+  transaction<T>(fn: () => Promise<T>): Promise<T>;
+  getMeta(key: string): Promise<string | undefined>;
+  setMeta(key: string, value: string): Promise<void>;
+  listFiles(): Promise<FileRecord[]>;
+  getFile(path: string): Promise<FileRecord | undefined>;
+  putFile(rec: FileRecord, rawEntities: Entity[], rawRefs: RawRef[]): Promise<void>;
+  deleteFile(path: string): Promise<void>;
+  rawRecords(): Promise<{ entities: Entity[]; refs: RawRef[] }>;
+  replaceDerived(g: Graph & { aliases?: Record<string, string> }): Promise<void>;
+  entities(filter?: EntityFilter): Promise<Entity[]>;
+  relationships(filter?: RelationshipFilter): Promise<Relationship[]>;
+  unresolved(): Promise<Unresolved[]>;
+  neighbors(id: string, opts: { direction: 'in' | 'out' | 'both'; types?: RelType[]; depth?: number }): Promise<Entity[]>;
+  recordRun(run: RunRecord): Promise<void>;
+}
+
+export interface Problem {
+  severity: 'error' | 'warning';
+  message: string;
+}
+export type Feature = 'directed' | 'weights' | 'properties' | 'multi-edges' | 'provenance';
+export interface FormatMeta {
+  name: string;
+  extension: string;
+  mediaType: string;
+}
+export interface ExportReport {
+  files: string[];
+  /** What the format could not represent. Never empty-by-omission. */
+  losses: string[];
+}
+export interface ExportOptions {
+  safeCsv?: boolean;
+}
+
+export interface ExportAdapter {
+  export(graph: Graph, out: string, options?: ExportOptions): Promise<ExportReport>;
+  validate(graph: Graph, options?: ExportOptions): Problem[];
+  getSupportedFeatures(): Feature[];
+  getFormatMetadata(): FormatMeta;
+}

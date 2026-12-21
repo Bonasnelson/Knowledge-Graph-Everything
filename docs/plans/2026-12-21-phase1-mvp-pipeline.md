@@ -8,10 +8,12 @@ Rules for every task: tests build secrets and hostile names at run time in a tem
   Files: package.json, tsconfig.json, vitest.config.ts, .gitignore
   Test: none: config
   Verify: `npm test` -> exits 0
-- [ ] 2. Types and contracts: entity kinds, relationship table with weights, confidence, id builder (encode, NFC, `~n`), config schema with limits, `GraphStore` and `ExportAdapter` interfaces, `redact()`, safe-print.
-  Files: src/schema.ts, src/ids.ts, src/config.ts, src/redact.ts, src/contracts.ts, test/schema.test.ts, test/ids.test.ts, test/redact.test.ts
+  Done: `npm test` exit 0 (no tests), `npm run typecheck` exit 0, 2026-12-21
+- [x] 2. Types and contracts: entity kinds, relationship table with weights, confidence, id builder (encode, NFC, `~n`), config schema with limits, `GraphStore` and `ExportAdapter` interfaces, `redact()`, safe-print.
+  Files: src/schema.ts, src/ids.ts, src/config.ts, src/redact.ts, src/contracts.ts, test/config.test.ts, test/schema.test.ts, test/ids.test.ts, test/redact.test.ts
   Test: weights equal the architecture table; ids deterministic, encode/decode round trip, distinct inputs distinct ids; redact removes AKIA/ghp_/sk-/JWT/URL userinfo built at run time
   Verify: `npx vitest run test/schema.test.ts test/ids.test.ts test/redact.test.ts` -> passed
+  Done: 24 tests pass in 4 files (schema, ids, redact, config); typecheck exit 0, 2026-12-21
 - [ ] 3. Scanner: deny-list, `.gitignore`, no symlinks/junctions, realpath containment, limits, binary sniff, hash, language, skipped/unsupported report, `.kg` excluded.
   Files: src/scan.ts, test/scan.test.ts
   Test: secret files never opened; symlink to outside not followed; oversize and binary skipped with reason; repo config cannot remove the deny-list
