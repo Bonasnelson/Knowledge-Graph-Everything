@@ -26,6 +26,11 @@ function stringArg(node: ts.Expression | undefined): string | undefined {
   return node && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) ? node.text : undefined;
 }
 
+export interface Binding {
+  local: string;
+  imported: string;
+}
+
 type Form = 'import' | 'side-effect' | 'export-from' | 'require' | 'dynamic' | 'import-type';
 
 function emit(
@@ -39,22 +44,30 @@ function emit(
   form: Form,
   evidence: string,
   extra: Record<string, unknown> = {},
+  bindings: { value: Binding[]; type: Binding[] } = { value: [], type: [] },
 ): void {
   const line = lineOf(sf, node.getStart(sf));
   const base = { sourceId: fileId, targetText: target, line, evidence };
-  if (value) out.push({ ...base, type: 'imports', metadata: { specifiers: value, form, ...extra } });
-  if (type) out.push({ ...base, type: 'type-depends-on', metadata: { specifiers: type, form, ...extra } });
+  if (value) out.push({ ...base, type: 'imports', metadata: { specifiers: value, bindings: bindings.value, form, ...extra } });
+  if (type) out.push({ ...base, type: 'type-depends-on', metadata: { specifiers: type, bindings: bindings.type, form, ...extra } });
 }
 
 /** Split named import/export specifiers into value and type-only lists. */
-function splitNamed(elements: readonly (ts.ImportSpecifier | ts.ExportSpecifier)[], allType: boolean): { value: string[]; type: string[] } {
+function splitNamed(
+  elements: readonly (ts.ImportSpecifier | ts.ExportSpecifier)[],
+  allType: boolean,
+): { value: string[]; type: string[]; vb: Binding[]; tb: Binding[] } {
   const value: string[] = [];
   const type: string[] = [];
+  const vb: Binding[] = [];
+  const tb: Binding[] = [];
   for (const el of elements) {
     const name = (el.propertyName ?? el.name).text;
-    (allType || el.isTypeOnly ? type : value).push(name);
+    const isType = allType || el.isTypeOnly;
+    (isType ? type : value).push(name);
+    (isType ? tb : vb).push({ local: el.name.text, imported: name });
   }
-  return { value, type };
+  return { value, type, vb, tb };
 }
 
 /** Imports, re-exports, require, dynamic import and import types. One iterative walk; no recursion on depth. */
@@ -71,19 +84,29 @@ export function extractTsImports(sf: ts.SourceFile, fileId: string): RawRef[] {
         const clause = node.importClause;
         const value: string[] = [];
         const type: string[] = [];
+        const vb: Binding[] = [];
+        const tb: Binding[] = [];
         if (clause) {
           const allType = clause.isTypeOnly;
-          if (clause.name) (allType ? type : value).push('default');
+          if (clause.name) {
+            (allType ? type : value).push('default');
+            (allType ? tb : vb).push({ local: clause.name.text, imported: 'default' });
+          }
           const nb = clause.namedBindings;
-          if (nb && ts.isNamespaceImport(nb)) (allType ? type : value).push('*');
+          if (nb && ts.isNamespaceImport(nb)) {
+            (allType ? type : value).push('*');
+            (allType ? tb : vb).push({ local: nb.name.text, imported: '*' });
+          }
           if (nb && ts.isNamedImports(nb)) {
             const s = splitNamed(nb.elements, allType);
             value.push(...s.value);
             type.push(...s.type);
+            vb.push(...s.vb);
+            tb.push(...s.tb);
           }
         }
         if (value.length === 0 && type.length === 0) emit(out, sf, fileId, node, target, [], undefined, 'side-effect', ev);
-        else emit(out, sf, fileId, node, target, value.length ? value : undefined, type.length ? type : undefined, 'import', ev);
+        else emit(out, sf, fileId, node, target, value.length ? value : undefined, type.length ? type : undefined, 'import', ev, {}, { value: vb, type: tb });
       }
       continue;
     }
@@ -95,9 +118,14 @@ export function extractTsImports(sf: ts.SourceFile, fileId: string): RawRef[] {
         const c = node.exportClause;
         let value: string[] = [];
         let type: string[] = [];
-        if (!c || ts.isNamespaceExport(c)) (node.isTypeOnly ? type : value).push('*');
-        else ({ value, type } = splitNamed(c.elements, node.isTypeOnly));
-        emit(out, sf, fileId, node, target, value.length ? value : undefined, type.length ? type : undefined, 'export-from', ev);
+        let vb: Binding[] = [];
+        let tb: Binding[] = [];
+        if (!c || ts.isNamespaceExport(c)) {
+          (node.isTypeOnly ? type : value).push('*');
+          // `export * as ns` binds a name; a bare `export *` binds none (a barrel).
+          if (c) (node.isTypeOnly ? tb : vb).push({ local: c.name.text, imported: '*' });
+        } else ({ value, type, vb, tb } = splitNamed(c.elements, node.isTypeOnly));
+        emit(out, sf, fileId, node, target, value.length ? value : undefined, type.length ? type : undefined, 'export-from', ev, {}, { value: vb, type: tb });
       }
       continue;
     }

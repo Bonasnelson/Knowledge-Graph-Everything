@@ -129,3 +129,22 @@ function inner() { const local = () => 1; local(); }
     expect(extractTypeScript(file('src/c.ts', src))).toEqual(a);
   });
 });
+
+describe('bindings', () => {
+  it('records local-to-imported names for imports and re-exports', () => {
+    const { refs } = extractTypeScript(
+      file('src/b.ts', "import Def, { a, type T, b as bb } from './m';\nimport * as ns from './n';\nexport { c as cc } from './c';\nexport * from './s';\nexport * as ex from './e';\n"),
+    );
+    const bind = (target: string, type: string) => refs.find((r) => r.targetText === target && r.type === type)!.metadata.bindings;
+    expect(bind('./m', 'imports')).toEqual([
+      { local: 'Def', imported: 'default' },
+      { local: 'a', imported: 'a' },
+      { local: 'bb', imported: 'b' },
+    ]);
+    expect(bind('./m', 'type-depends-on')).toEqual([{ local: 'T', imported: 'T' }]);
+    expect(bind('./n', 'imports')).toEqual([{ local: 'ns', imported: '*' }]);
+    expect(bind('./c', 'imports')).toEqual([{ local: 'cc', imported: 'c' }]);
+    expect(bind('./s', 'imports')).toEqual([]);
+    expect(bind('./e', 'imports')).toEqual([{ local: 'ex', imported: '*' }]);
+  });
+});
