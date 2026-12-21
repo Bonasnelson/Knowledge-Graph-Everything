@@ -19,10 +19,11 @@ Rules for every task: tests build secrets and hostile names at run time in a tem
   Test: secret files never opened; symlink to outside not followed; oversize and binary skipped with reason; repo config cannot remove the deny-list
   Verify: `npx vitest run test/scan.test.ts` -> passed
   Done: 11 scan tests pass (35 total in 5 files), typecheck exit 0, 2026-12-21. Added deps: picomatch, ignore.
-- [ ] 4. TS/JS extractor (a): file/class/interface/function/method/type/enum/exported variable entities, ranges, `contains`, extends, implements; syntax error tolerated; iterative walk.
+- [x] 4. TS/JS extractor (a): file/class/interface/function/method/type/enum/exported variable entities, ranges, `contains`, extends, implements; syntax error tolerated; iterative walk.
   Files: src/extract/ts-entities.ts, test/ts-entities.test.ts
   Test: each kind with line range; overloads merge; duplicates `~2`; broken file recorded, run continues; deeply nested expression does not crash
   Verify: `npx vitest run test/ts-entities.test.ts` -> passed
+  Done: 16 tests pass (51 total expected), typecheck exit 0, 2026-12-21. `contains` edges are not emitted here: each entity carries `metadata.parentId` and task 7 (resolve) materialises them. extends/implements leave as raw refs for resolve.
 - [ ] 5. TS/JS extractor (b): imports and exports of every form into raw refs, plus calls (resolvable only), with specifiers and evidence.
   Files: src/extract/ts-imports.ts, test/ts-imports.test.ts
   Test: value 0.9; `import type` 0.1; mixed gives two edges with correct specifiers; `import { type A }` alone is type-only; `export type {} from`; side-effect; require; dynamic
