@@ -89,3 +89,10 @@ export interface ExportAdapter {
   getSupportedFeatures(): Feature[];
   getFormatMetadata(): FormatMeta;
 }
+
+/** What one extractor returns for one file. `error` is set only when the file could not be parsed at all. */
+export interface Extraction {
+  entities: Entity[];
+  refs: RawRef[];
+  error?: string;
+}

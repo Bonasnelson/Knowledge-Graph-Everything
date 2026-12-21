@@ -29,10 +29,11 @@ Rules for every task: tests build secrets and hostile names at run time in a tem
   Test: value 0.9; `import type` 0.1; mixed gives two edges with correct specifiers; `import { type A }` alone is type-only; `export type {} from`; side-effect; require; dynamic
   Verify: `npx vitest run test/ts-imports.test.ts` -> passed
   Done: 12 tests pass (63 total), typecheck exit 0, 2026-12-21. Entry point is `extractTypeScript` (src/extract/typescript.ts): one parse, then entities, heritage, imports and calls. Type-only vs value split is syntactic.
-- [ ] 6. Markdown, JSON, YAML extractors.
+- [x] 6. Markdown, JSON, YAML extractors.
   Files: src/extract/{markdown,json,yaml}.ts, tests
   Test: sections and duplicate heading slugs; relative-link and unique-name references; package.json deps; `__proto__` keys safe; values never stored; YAML alias bomb refused
   Verify: `npx vitest run test/markdown.test.ts test/json.test.ts test/yaml.test.ts` -> passed
+  Done: 20 tests pass (83 total), typecheck exit 0, 2026-12-21. `extractFile` routes by language. YAML aliases are never expanded (no toJS), so the bomb test checks speed and a single file entity. `depends-on` refs are sourced from the package.json file entity; task 7 rewrites the root one to the project. Setext headings are not read.
 - [ ] 7. Resolve and validate: module resolution, external modules, unresolved table, duplicate and dangling checks, orphans, invalid types.
   Files: src/resolve.ts, src/validate.ts, tests
   Test: relative and tsconfig-paths resolution; out-of-root target becomes external; unresolved never an edge; delete B and add C scenarios

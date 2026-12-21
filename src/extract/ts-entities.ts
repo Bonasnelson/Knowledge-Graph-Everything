@@ -2,15 +2,12 @@ import ts from 'typescript';
 import { entityId } from '../ids.js';
 import { evidenceSnippet } from '../redact.js';
 import type { Entity, EntityKind } from '../schema.js';
-import type { RawRef } from '../contracts.js';
+import type { Extraction, RawRef } from '../contracts.js';
 import type { ScanFile } from '../scan.js';
+import { makeFileEntity } from './common.js';
+export { isTestPath } from './common.js';
+export type TsExtraction = Extraction;
 
-export interface TsExtraction {
-  entities: Entity[];
-  refs: RawRef[];
-  /** Set when the parser itself failed (for example a stack overflow on pathological input). */
-  error?: string;
-}
 
 export function scriptKindOf(path: string): ts.ScriptKind {
   if (/\.tsx$/i.test(path)) return ts.ScriptKind.TSX;
@@ -24,9 +21,6 @@ export function parseSource(file: ScanFile): ts.SourceFile {
   return ts.createSourceFile(file.path, file.content, ts.ScriptTarget.Latest, /* setParentNodes */ true, scriptKindOf(file.path));
 }
 
-export function isTestPath(path: string): boolean {
-  return /\.(test|spec)\.[^/]+$/.test(path) || /(^|\/)(__tests__|tests?)\//.test(path);
-}
 
 function lineOf(sf: ts.SourceFile, pos: number): number {
   return sf.getLineAndCharacterOfPosition(pos).line + 1;
@@ -60,19 +54,8 @@ export function extractTsEntities(file: ScanFile): TsExtraction {
 }
 
 export function analyzeTs(file: ScanFile): TsAnalysis {
-  const lines = file.content.replace(/\n$/, '').split('\n').length;
-  const fileId = entityId('file', file.path);
-  const fileEntity: Entity = {
-    id: fileId,
-    name: file.path.slice(file.path.lastIndexOf('/') + 1),
-    kind: 'file',
-    file_path: file.path,
-    line_start: 1,
-    line_end: lines,
-    language: file.language,
-    source_hash: file.hash,
-    metadata: { isTest: isTestPath(file.path), syntaxErrors: 0 },
-  };
+  const fileEntity = makeFileEntity(file, { syntaxErrors: 0 });
+  const fileId = fileEntity.id;
 
   let sf: ts.SourceFile;
   try {
