@@ -39,3 +39,18 @@ export function parseEntityId(id: string): { kind: string; path: string; qualifi
 export function relationshipId(type: RelType, sourceId: string, targetId: string, sourceFile: string): string {
   return createHash('sha256').update([type, sourceId, targetId, sourceFile].join('|')).digest('hex').slice(0, 16);
 }
+
+/** `project:<name>` */
+export function projectId(name: string): string {
+  return `project:${encodePart(name)}`;
+}
+
+/** `dir:<relpath>` (note the short prefix; the entity kind is still `directory`). */
+export function dirId(path: string): string {
+  return `dir:${encodePart(normalizePath(path))}`;
+}
+
+/** `external-module:<package or node:builtin>`. The colon of `node:fs` stays readable. */
+export function externalId(name: string): string {
+  return `external-module:${encodePart(name).replace(/%3A/g, ':')}`;
+}

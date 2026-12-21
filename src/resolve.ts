@@ -1,0 +1,686 @@
+import { createHash } from 'node:crypto';
+import { builtinModules } from 'node:module';
+import picomatch from 'picomatch';
+import ts from 'typescript';
+import type { Graph, RawRef } from './contracts.js';
+import { dirId, entityId, externalId, normalizePath, parseEntityId, projectId, relationshipId } from './ids.js';
+import { safePrint } from './redact.js';
+import { CONFIDENCE, REL_WEIGHTS, type Entity, type RelType, type Relationship, type Unresolved } from './schema.js';
+
+/** Resolution never touches the disk: files live under this virtual root. */
+const ROOT = '/kg-root';
+const MAX_LINES_KEPT = 20;
+const MAX_REEXPORT_DEPTH = 16;
+
+// ---------------------------------------------------------------------------------------------
+// Resolver configuration: the few facts about package.json and tsconfig that module resolution needs.
+// It is derived once at scan time, stored as small JSON, and reused so that an incremental run does not
+// have to re-read those files.
+// ---------------------------------------------------------------------------------------------
+
+export interface PackageInfo {
+  name?: string;
+  main?: string;
+  module?: string;
+  types?: string;
+  typings?: string;
+  type?: string;
+  exports?: unknown;
+}
+
+export interface ResolverConfig {
+  /** `ts.CompilerOptions` as plain JSON. Paths are absolute under the virtual root. */
+  options: Record<string, unknown>;
+  /** Keyed by repo-relative path of each scanned package.json. */
+  packageJsons: Record<string, PackageInfo>;
+  workspaces: { name: string; dir: string }[];
+}
+
+const LENIENT_OPTIONS: ts.CompilerOptions = {
+  moduleResolution: ts.ModuleResolutionKind.Bundler,
+  module: ts.ModuleKind.ESNext,
+  target: ts.ScriptTarget.ESNext,
+  allowJs: true,
+  resolveJsonModule: true,
+  allowImportingTsExtensions: true,
+};
+
+function dirOf(path: string): string {
+  const i = path.lastIndexOf('/');
+  return i === -1 ? '' : path.slice(0, i);
+}
+
+function pickPackage(text: string): { info: PackageInfo; workspaces: string[] } | undefined {
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (typeof json !== 'object' || json === null || Array.isArray(json)) return undefined;
+  const j = json as Record<string, unknown>;
+  const info: PackageInfo = {};
+  for (const k of ['name', 'main', 'module', 'types', 'typings', 'type'] as const) {
+    if (typeof j[k] === 'string') info[k] = j[k] as string;
+  }
+  if (j.exports !== undefined && JSON.stringify(j.exports).length <= 20_000) info.exports = j.exports;
+  const ws = j.workspaces;
+  const patterns = Array.isArray(ws)
+    ? ws
+    : typeof ws === 'object' && ws !== null && Array.isArray((ws as { packages?: unknown }).packages)
+      ? (ws as { packages: unknown[] }).packages
+      : [];
+  return { info, workspaces: patterns.filter((p): p is string => typeof p === 'string') };
+}
+
+/** Read the scanned package.json and root tsconfig files and distil what resolution needs. */
+export function deriveResolverConfig(files: readonly { path: string; content: string }[]): ResolverConfig {
+  const text = new Map(files.map((f) => [normalizePath(f.path), f.content]));
+  const packageJsons: Record<string, PackageInfo> = {};
+  let rootWorkspaces: string[] = [];
+  for (const [path, content] of [...text].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
+    if (path.slice(path.lastIndexOf('/') + 1) !== 'package.json') continue;
+    const p = pickPackage(content);
+    if (!p) continue;
+    packageJsons[path] = p.info;
+    if (path === 'package.json') rootWorkspaces = p.workspaces;
+  }
+
+  const workspaces: { name: string; dir: string }[] = [];
+  const positive = rootWorkspaces.filter((g) => !g.startsWith('!')).map((g) => g.replace(/^\.\//, '').replace(/\/$/, ''));
+  const negative = rootWorkspaces.filter((g) => g.startsWith('!')).map((g) => g.slice(1).replace(/^\.\//, '').replace(/\/$/, ''));
+  if (positive.length > 0) {
+    const isPos = picomatch(positive);
+    const isNeg = negative.length > 0 ? picomatch(negative) : () => false;
+    for (const [path, info] of Object.entries(packageJsons)) {
+      const dir = dirOf(path);
+      if (dir !== '' && info.name && isPos(dir) && !isNeg(dir)) workspaces.push({ name: info.name, dir });
+    }
+  }
+
+  let options: ts.CompilerOptions = {};
+  const tsconfig = text.get('tsconfig.json');
+  if (tsconfig !== undefined) {
+    const rel = (p: string): string => normalizePath(p.startsWith(ROOT + '/') ? p.slice(ROOT.length + 1) : p);
+    const host: ts.ParseConfigHost = {
+      useCaseSensitiveFileNames: true,
+      readDirectory: () => [],
+      fileExists: (p) => text.has(rel(p)),
+      readFile: (p) => text.get(rel(p)),
+    };
+    const parsed = ts.parseConfigFileTextToJson(`${ROOT}/tsconfig.json`, tsconfig);
+    if (!parsed.error && parsed.config) {
+      options = ts.parseJsonConfigFileContent(parsed.config, host, ROOT, undefined, `${ROOT}/tsconfig.json`).options;
+    }
+  }
+  options = JSON.parse(JSON.stringify(options)) as ts.CompilerOptions;
+  delete options.configFilePath;
+
+  // A workspace package name resolves to its directory, unless the user's own paths already claim the name.
+  if (workspaces.length > 0) {
+    const paths: Record<string, string[]> = { ...(options.paths ?? {}) };
+    for (const w of workspaces) {
+      if (!(w.name in paths)) paths[w.name] = [`${ROOT}/${w.dir}`];
+      if (!(`${w.name}/*` in paths)) paths[`${w.name}/*`] = [`${ROOT}/${w.dir}/*`];
+    }
+    options.paths = paths;
+    if (options.pathsBasePath === undefined && options.baseUrl === undefined) options.pathsBasePath = ROOT;
+  }
+  return { options: options as Record<string, unknown>, packageJsons, workspaces };
+}
+
+// ---------------------------------------------------------------------------------------------
+
+export interface ResolveInput {
+  projectName: string;
+  /** Raw entities and references as extracted, in any order. */
+  entities: Entity[];
+  refs: RawRef[];
+  /** Kept for callers that want to pass the scanned path list; entities are the source of truth. */
+  filePaths?: string[];
+  config: ResolverConfig;
+}
+
+export interface ResolveStats {
+  entities: number;
+  relationships: number;
+  unresolved: number;
+  byType: Record<string, number>;
+  /** References deliberately not turned into edges, by reason. */
+  dropped: { external: number; global: number; prose: number; nonCallable: number; unknownMember: number; noSource: number };
+}
+
+export interface ResolveResult {
+  graph: Graph;
+  stats: ResolveStats;
+}
+
+const GLOBALS = new Set([
+  'Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'EvalError', 'URIError', 'AggregateError',
+  'Array', 'Map', 'Set', 'WeakMap', 'WeakSet', 'Promise', 'Object', 'Function', 'Date', 'RegExp', 'Symbol',
+  'EventTarget', 'Event', 'HTMLElement', 'Element', 'Node', 'Response', 'Request', 'Headers',
+  'Uint8Array', 'Int32Array', 'Float64Array', 'ArrayBuffer', 'Buffer', 'Readable', 'Writable', 'Transform',
+]);
+
+const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+type Resolution = { kind: 'internal'; path: string } | { kind: 'external'; name: string; builtin: boolean } | { kind: 'unresolved' };
+
+function externalName(spec: string): { name: string; builtin: boolean } {
+  if (spec.startsWith('node:')) return { name: safePrint(spec).slice(0, 200), builtin: true };
+  const parts = spec.split('/');
+  const pkg = spec.startsWith('@') ? parts.slice(0, 2).join('/') : (parts[0] ?? spec);
+  if (builtinModules.includes(spec) || (!spec.startsWith('@') && builtinModules.includes(parts[0] ?? ''))) {
+    return { name: `node:${safePrint(spec).slice(0, 200)}`, builtin: true };
+  }
+  return { name: safePrint(pkg).slice(0, 200), builtin: false };
+}
+
+function matchesPathsPattern(spec: string, paths: Record<string, unknown> | undefined): boolean {
+  if (!paths) return false;
+  for (const key of Object.keys(paths)) {
+    const star = key.indexOf('*');
+    if (star === -1) {
+      if (key === spec) return true;
+    } else if (spec.length >= key.length - 1 && spec.startsWith(key.slice(0, star)) && spec.endsWith(key.slice(star + 1))) return true;
+  }
+  return false;
+}
+
+interface Binding {
+  local: string;
+  imported: string;
+}
+type NameBinding = { kind: 'internal'; path: string; imported: string } | { kind: 'external' };
+
+type Lookup = { kind: 'ok'; entity: Entity } | { kind: 'dropped'; why: 'external' | 'global' } | { kind: 'unresolved'; reason: string };
+
+interface EdgeAcc {
+  type: RelType;
+  source: string;
+  target: string;
+  confidence: number;
+  file: string | undefined;
+  line: number | undefined;
+  evidence: string | undefined;
+  lines: Set<number>;
+  specifiers: string[];
+  forms: Set<string>;
+  groups: Set<string>;
+  allDynamic: boolean;
+  hasValueOrStatic: boolean;
+}
+
+/** Turn raw per-file entities and references into the canonical graph. Pure: no I/O, deterministic. */
+export function resolveGraph(input: ResolveInput): ResolveResult {
+  const { config } = input;
+  const dropped = { external: 0, global: 0, prose: 0, nonCallable: 0, unknownMember: 0, noSource: 0 };
+
+  // ---- indexes over the raw entities -------------------------------------------------------
+  const byId = new Map<string, Entity>();
+  for (const e of [...input.entities].sort((a, b) => cmp(a.id, b.id))) if (!byId.has(e.id)) byId.set(e.id, e);
+  const fileEntities = [...byId.values()].filter((e) => e.kind === 'file');
+  const filePaths = new Set(fileEntities.map((e) => e.file_path!));
+  const dirPaths = new Set<string>([ROOT]);
+  for (const p of filePaths) for (let d = dirOf(p); d !== ''; d = dirOf(d)) dirPaths.add(`${ROOT}/${d}`);
+
+  const topLevel = new Map<string, Map<string, Entity>>();
+  const byQualified = new Map<string, Map<string, Entity>>();
+  for (const e of byId.values()) {
+    if (e.kind === 'file' || !e.file_path) continue;
+    const q = parseEntityId(e.id).qualified;
+    if (q !== undefined) {
+      const m = byQualified.get(e.file_path) ?? new Map<string, Entity>();
+      if (!m.has(q)) m.set(q, e);
+      byQualified.set(e.file_path, m);
+    }
+    if (e.metadata.parentId === entityId('file', e.file_path)) {
+      const m = topLevel.get(e.file_path) ?? new Map<string, Entity>();
+      if (!m.has(e.name)) m.set(e.name, e);
+      topLevel.set(e.file_path, m);
+    }
+  }
+
+  const refs = [...input.refs].sort(
+    (a, b) => cmp(a.sourceId, b.sourceId) || (a.line ?? 0) - (b.line ?? 0) || cmp(a.targetText, b.targetText) || cmp(a.type, b.type),
+  );
+  const fileOf = (id: string): string | undefined => byId.get(id)?.file_path;
+
+  // ---- module resolution on a virtual host ---------------------------------------------------
+  const userOptions = config.options as ts.CompilerOptions;
+  const primary: ts.CompilerOptions = { ...LENIENT_OPTIONS, ...userOptions, allowJs: true, resolveJsonModule: true };
+  const lenient: ts.CompilerOptions = { ...LENIENT_OPTIONS };
+  for (const k of ['baseUrl', 'paths', 'pathsBasePath', 'rootDirs'] as const) if (userOptions[k] !== undefined) (lenient as Record<string, unknown>)[k] = userOptions[k];
+  const host: ts.ModuleResolutionHost = {
+    fileExists: (p) => p.startsWith(ROOT + '/') && filePaths.has(p.slice(ROOT.length + 1)),
+    readFile: (p) => {
+      if (!p.startsWith(ROOT + '/')) return undefined;
+      const info = config.packageJsons[p.slice(ROOT.length + 1)];
+      return info ? JSON.stringify(info) : undefined;
+    },
+    directoryExists: (p) => dirPaths.has(p),
+    getCurrentDirectory: () => ROOT,
+    useCaseSensitiveFileNames: true,
+  };
+  const caches = [ts.createModuleResolutionCache(ROOT, (x) => x, primary), ts.createModuleResolutionCache(ROOT, (x) => x, lenient)];
+  const optionSets = [primary, lenient];
+
+  const resolved = new Map<string, Resolution>();
+  function resolveModule(spec: string, from: string): Resolution {
+    const key = `${from}\0${spec}`;
+    const hit = resolved.get(key);
+    if (hit) return hit;
+    let out: Resolution | undefined;
+    for (let i = 0; i < optionSets.length && !out; i++) {
+      let r: ts.ResolvedModuleWithFailedLookupLocations | undefined;
+      try {
+        r = ts.resolveModuleName(spec, `${ROOT}/${from}`, optionSets[i]!, host, caches[i]);
+      } catch {
+        r = undefined; // a pathological specifier must not stop the run
+      }
+      const file = r?.resolvedModule?.resolvedFileName;
+      if (file && file.startsWith(ROOT + '/') && filePaths.has(file.slice(ROOT.length + 1))) out = { kind: 'internal', path: file.slice(ROOT.length + 1) };
+    }
+    if (!out) {
+      const relative = spec === '.' || spec === '..' || spec.startsWith('./') || spec.startsWith('../') || spec.startsWith('/') || spec.startsWith('#');
+      if (relative || matchesPathsPattern(spec, userOptions.paths as Record<string, unknown> | undefined)) out = { kind: 'unresolved' };
+      else out = { kind: 'external', ...externalName(spec) };
+    }
+    resolved.set(key, out);
+    return out;
+  }
+
+  // ---- outputs ------------------------------------------------------------------------------
+  const unresolved = new Map<string, Unresolved>();
+  function addUnresolved(type: RelType, ref: RawRef, reason: string, targetText = ref.targetText): void {
+    const source = ref.sourceId;
+    const id = createHash('sha256').update([type, source, targetText, reason].join('|')).digest('hex').slice(0, 16);
+    if (unresolved.has(id)) return;
+    unresolved.set(id, {
+      id,
+      source_entity_id: source,
+      relationship_type: type,
+      target_text: targetText,
+      reason,
+      source_file: fileOf(source),
+      line_number: ref.line,
+      evidence: ref.evidence,
+    });
+  }
+
+  const edges = new Map<string, EdgeAcc>();
+  function addEdge(
+    type: RelType,
+    source: string,
+    target: string,
+    confidence: number,
+    ref: RawRef,
+    extra: { specifiers?: string[]; form?: string; group?: string; dynamic?: boolean; file?: string } = {},
+  ): void {
+    const key = `${type}|${source}|${target}`;
+    let e = edges.get(key);
+    const lines = (ref.metadata.lines as number[] | undefined) ?? (ref.line !== undefined ? [ref.line] : []);
+    if (!e) {
+      e = {
+        type,
+        source,
+        target,
+        confidence,
+        file: extra.file ?? fileOf(ref.sourceId),
+        line: ref.line,
+        evidence: ref.evidence,
+        lines: new Set(),
+        specifiers: [],
+        forms: new Set(),
+        groups: new Set(),
+        allDynamic: true,
+        hasValueOrStatic: false,
+      };
+      edges.set(key, e);
+    }
+    for (const l of lines) e.lines.add(l);
+    if (ref.line !== undefined && (e.line === undefined || ref.line < e.line)) {
+      e.line = ref.line;
+      e.evidence = ref.evidence;
+    }
+    for (const s of extra.specifiers ?? []) if (!e.specifiers.includes(s)) e.specifiers.push(s);
+    if (extra.form) e.forms.add(extra.form);
+    if (extra.group) e.groups.add(extra.group);
+    if (!extra.dynamic) e.allDynamic = false;
+    e.hasValueOrStatic = true;
+  }
+
+  const externals = new Map<string, Entity>();
+  function externalEntity(name: string, builtin: boolean, ref: RawRef): string {
+    const id = externalId(name);
+    if (!externals.has(id)) {
+      externals.set(id, {
+        id,
+        name,
+        kind: 'external-module',
+        file_path: fileOf(ref.sourceId),
+        line_start: ref.line,
+        line_end: ref.line,
+        metadata: { builtin, evidence: ref.evidence },
+      });
+    }
+    return id;
+  }
+
+  // ---- imports and type-only imports ----------------------------------------------------------
+  const importBindings = new Map<string, Map<string, NameBinding>>();
+  const exportFromRefs = new Map<string, { ref: RawRef; target: string }[]>();
+  for (const ref of refs) {
+    if (ref.type !== 'imports' && ref.type !== 'type-depends-on') continue;
+    const src = byId.get(ref.sourceId);
+    if (!src || src.kind !== 'file' || !src.file_path) {
+      dropped.noSource++;
+      continue;
+    }
+    const res = resolveModule(ref.targetText, src.file_path);
+    if (res.kind === 'unresolved') {
+      addUnresolved(ref.type, ref, 'module-not-found');
+      continue;
+    }
+    const form = String(ref.metadata.form ?? 'import');
+    const dynamic = ref.metadata.dynamic === true;
+    const specifiers = (ref.metadata.specifiers as string[] | undefined) ?? [];
+    let targetId: string;
+    if (res.kind === 'internal') targetId = entityId('file', res.path);
+    else targetId = externalEntity(res.name, res.builtin, ref);
+    addEdge(ref.type, ref.sourceId, targetId, CONFIDENCE.resolved, ref, { specifiers, form, dynamic });
+
+    const bindings = (ref.metadata.bindings as Binding[] | undefined) ?? [];
+    if (form === 'import') {
+      const m = importBindings.get(src.file_path) ?? new Map<string, NameBinding>();
+      for (const b of bindings) {
+        if (!m.has(b.local)) m.set(b.local, res.kind === 'internal' ? { kind: 'internal', path: res.path, imported: b.imported } : { kind: 'external' });
+      }
+      importBindings.set(src.file_path, m);
+    } else if (form === 'export-from' && res.kind === 'internal') {
+      const list = exportFromRefs.get(src.file_path) ?? [];
+      list.push({ ref, target: res.path });
+      exportFromRefs.set(src.file_path, list);
+    }
+  }
+
+  // ---- export tables: what a file lets importers ask for, following re-exports -----------------
+  const exportMemo = new Map<string, Map<string, string>>();
+  const inProgress = new Set<string>();
+  let tripped = 0;
+  function exportsOf(path: string): Map<string, string> {
+    const memo = exportMemo.get(path);
+    if (memo) return memo;
+    if (inProgress.has(path) || inProgress.size >= MAX_REEXPORT_DEPTH) {
+      tripped++;
+      return new Map();
+    }
+    inProgress.add(path);
+    const before = tripped;
+    const out = new Map<string, string>();
+    for (const e of topLevel.get(path)?.values() ?? []) {
+      for (const n of (e.metadata.exportNames as string[] | undefined) ?? []) if (!out.has(n)) out.set(n, e.id);
+    }
+    const stars: string[] = [];
+    for (const { ref, target } of exportFromRefs.get(path) ?? []) {
+      const bindings = (ref.metadata.bindings as Binding[] | undefined) ?? [];
+      for (const b of bindings) {
+        if (out.has(b.local)) continue;
+        if (b.imported === '*') out.set(b.local, entityId('file', target));
+        else {
+          const id = exportsOf(target).get(b.imported);
+          if (id) out.set(b.local, id);
+        }
+      }
+      if (bindings.length === 0 && ((ref.metadata.specifiers as string[] | undefined) ?? []).includes('*')) stars.push(target);
+    }
+    for (const target of stars) {
+      for (const [name, id] of exportsOf(target)) if (name !== 'default' && !out.has(name)) out.set(name, id);
+    }
+    inProgress.delete(path);
+    if (tripped === before) exportMemo.set(path, out);
+    return out;
+  }
+
+  /** Follow `.a.b` members from an entity, entering a file entity through its export table. */
+  function descend(entity: Entity, rest: string[]): Lookup {
+    let cur = entity;
+    for (let i = 0; i < rest.length; i++) {
+      const name = rest[i]!;
+      if (cur.kind === 'file') {
+        const id = exportsOf(cur.file_path!).get(name);
+        const next = id ? byId.get(id) : undefined;
+        if (!next) return { kind: 'unresolved', reason: 'symbol-not-found' };
+        cur = next;
+      } else {
+        const q = parseEntityId(cur.id).qualified;
+        const next = q !== undefined && cur.file_path ? byQualified.get(cur.file_path)?.get(`${q}.${name}`) : undefined;
+        if (!next) return { kind: 'unresolved', reason: 'symbol-not-found' };
+        cur = next;
+      }
+    }
+    return { kind: 'ok', entity: cur };
+  }
+
+  /** Resolve a name as written (`A`, `ns.A`, `A.m`) from inside `file`. */
+  function lookupName(text: string, file: string, mode: 'heritage' | 'call'): Lookup {
+    const [head, ...rest] = text.split('.') as [string, ...string[]];
+    const local = topLevel.get(file)?.get(head);
+    if (local) return descend(local, rest);
+    const b = importBindings.get(file)?.get(head);
+    if (b?.kind === 'external') return { kind: 'dropped', why: 'external' };
+    if (b?.kind === 'internal') {
+      if (b.imported === '*') {
+        const target = byId.get(entityId('file', b.path));
+        return target ? descend(target, rest) : { kind: 'unresolved', reason: 'symbol-not-found' };
+      }
+      const id = exportsOf(b.path).get(b.imported);
+      const e = id ? byId.get(id) : undefined;
+      return e ? descend(e, rest) : { kind: 'unresolved', reason: 'symbol-not-found' };
+    }
+    if (mode === 'heritage' && !GLOBALS.has(head)) return { kind: 'unresolved', reason: 'symbol-not-found' };
+    return { kind: 'dropped', why: 'global' };
+  }
+
+  // ---- heritage and calls ---------------------------------------------------------------------
+  const NAME = /^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)*$/;
+  const TYPE_KINDS = ['class', 'interface', 'type'];
+  for (const ref of refs) {
+    if (ref.type !== 'extends' && ref.type !== 'implements' && ref.type !== 'calls') continue;
+    const src = byId.get(ref.sourceId);
+    if (!src?.file_path) {
+      dropped.noSource++;
+      continue;
+    }
+    const file = src.file_path;
+    if (ref.type === 'calls') {
+      let target: Lookup;
+      if (ref.targetText.startsWith('this.')) {
+        const parent = typeof src.metadata.parentId === 'string' ? byId.get(src.metadata.parentId) : undefined;
+        const q = parent ? parseEntityId(parent.id).qualified : undefined;
+        const m = q !== undefined ? byQualified.get(file)?.get(`${q}.${ref.targetText.slice(5)}`) : undefined;
+        target = m ? { kind: 'ok', entity: m } : { kind: 'dropped', why: 'global' };
+        if (!m) {
+          dropped.unknownMember++;
+          continue;
+        }
+      } else target = lookupName(ref.targetText, file, 'call');
+      if (target.kind === 'dropped') dropped[target.why]++;
+      else if (target.kind === 'unresolved') addUnresolved('calls', ref, target.reason);
+      else if (target.entity.kind !== 'function' && target.entity.kind !== 'method') dropped.nonCallable++;
+      else addEdge('calls', ref.sourceId, target.entity.id, CONFIDENCE.heuristic, ref);
+      continue;
+    }
+    if (!NAME.test(ref.targetText)) {
+      addUnresolved(ref.type, ref, 'unsupported-expression');
+      continue;
+    }
+    const target = lookupName(ref.targetText, file, 'heritage');
+    if (target.kind === 'dropped') dropped[target.why]++;
+    else if (target.kind === 'unresolved') addUnresolved(ref.type, ref, target.reason);
+    else if (!TYPE_KINDS.includes(target.entity.kind)) addUnresolved(ref.type, ref, 'not-a-type');
+    else addEdge(ref.type, ref.sourceId, target.entity.id, CONFIDENCE.resolved, ref);
+  }
+
+  // ---- package.json dependencies --------------------------------------------------------------
+  for (const ref of refs) {
+    if (ref.type !== 'depends-on') continue;
+    const src = byId.get(ref.sourceId);
+    if (!src?.file_path) {
+      dropped.noSource++;
+      continue;
+    }
+    const target = entityId('dependency', src.file_path, ref.targetText);
+    if (!byId.has(target)) {
+      addUnresolved('depends-on', ref, 'dependency-not-found');
+      continue;
+    }
+    const source = src.file_path === 'package.json' ? projectId(input.projectName) : src.id;
+    addEdge('depends-on', source, target, CONFIDENCE.resolved, ref, { group: typeof ref.metadata.group === 'string' ? ref.metadata.group : undefined, file: src.file_path });
+  }
+
+  // ---- Markdown references --------------------------------------------------------------------
+  const mdByStem = new Map<string, string[]>();
+  for (const e of fileEntities) {
+    if (e.language !== 'markdown') continue;
+    const stem = e.name.replace(/\.[^.]+$/, '').toLowerCase();
+    mdByStem.set(stem, [...(mdByStem.get(stem) ?? []), e.file_path!]);
+  }
+  const codeByName = new Map<string, Entity[]>();
+  const CODE_KINDS = ['class', 'interface', 'function', 'type', 'enum', 'variable'];
+  for (const e of byId.values()) {
+    if (CODE_KINDS.includes(e.kind)) codeByName.set(e.name, [...(codeByName.get(e.name) ?? []), e]);
+  }
+  const normRel = (base: string, dest: string): string | undefined => {
+    const parts = (dest.startsWith('/') ? dest.slice(1) : base === '' ? dest : `${base}/${dest}`).split('/');
+    const out: string[] = [];
+    for (const p of parts) {
+      if (p === '' || p === '.') continue;
+      if (p === '..') {
+        if (out.length === 0) return undefined;
+        out.pop();
+      } else out.push(p);
+    }
+    return out.join('/');
+  };
+
+  for (const ref of refs) {
+    if (ref.type !== 'references') continue;
+    const src = byId.get(ref.sourceId);
+    if (!src?.file_path) {
+      dropped.noSource++;
+      continue;
+    }
+    const form = String(ref.metadata.form ?? '');
+    const base = dirOf(src.file_path);
+    const add = (targetId: string, confidence: number): void => {
+      if (targetId !== ref.sourceId) addEdge('references', ref.sourceId, targetId, confidence, ref, { form });
+    };
+
+    if (form === 'link' || form === 'code-path') {
+      const candidates: (string | undefined)[] =
+        form === 'link' ? [normRel(base, ref.targetText), normRel(base, ref.targetText + '.md')] : [normRel('', ref.targetText), normRel(base, ref.targetText)];
+      if (form === 'link' && candidates[0] === undefined) {
+        addUnresolved('references', ref, 'outside-root');
+        continue;
+      }
+      const hit = candidates.find((c) => c !== undefined && filePaths.has(c));
+      if (hit !== undefined) add(entityId('file', hit), CONFIDENCE.resolved);
+      else addUnresolved('references', ref, 'not-found');
+    } else if (form === 'wikilink') {
+      const name = ref.targetText.replace(/\.md$/i, '').toLowerCase();
+      let matches: string[];
+      if (name.includes('/')) {
+        matches = [...mdByStem.values()].flat().filter((p) => {
+          const noExt = p.replace(/\.[^.]+$/, '').toLowerCase();
+          return noExt === name || noExt.endsWith('/' + name);
+        });
+      } else matches = mdByStem.get(name) ?? [];
+      if (matches.length === 1) add(entityId('file', matches[0]!), CONFIDENCE.resolved);
+      else addUnresolved('references', ref, matches.length === 0 ? 'not-found' : 'ambiguous');
+    } else if (form === 'code-name') {
+      let matches: Entity[];
+      if (ref.targetText.includes('.')) {
+        matches = [...byQualified.values()].map((m) => m.get(ref.targetText)).filter((e): e is Entity => e !== undefined);
+      } else matches = codeByName.get(ref.targetText) ?? [];
+      if (matches.length === 1) add(matches[0]!.id, CONFIDENCE.heuristic);
+      else if (matches.length > 1) addUnresolved('references', ref, 'ambiguous');
+      else dropped.prose++;
+    }
+  }
+
+  // ---- project, directories and containment ---------------------------------------------------
+  const project: Entity = { id: projectId(input.projectName), name: input.projectName, kind: 'project', metadata: {} };
+  const dirs = new Map<string, Entity>();
+  for (const p of [...filePaths].sort(cmp)) {
+    for (let d = dirOf(p); d !== ''; d = dirOf(d)) {
+      if (!dirs.has(d)) dirs.set(d, { id: dirId(d), name: d.slice(d.lastIndexOf('/') + 1), kind: 'directory', metadata: { path: d } });
+    }
+  }
+
+  const contains: Relationship[] = [];
+  const addContains = (parent: string, child: Entity): void => {
+    const file = child.kind === 'directory' ? undefined : child.file_path;
+    const rel: Relationship = {
+      id: relationshipId('contains', parent, child.id, file ?? ''),
+      source_entity_id: parent,
+      target_entity_id: child.id,
+      relationship_type: 'contains',
+      weight: REL_WEIGHTS.contains,
+      confidence: CONFIDENCE.resolved,
+      metadata: {},
+    };
+    if (child.kind !== 'directory' && child.kind !== 'file' && file !== undefined) {
+      rel.source_file = file;
+      if (child.line_start !== undefined) rel.line_number = child.line_start;
+      if (typeof child.metadata.evidence === 'string') rel.evidence = child.metadata.evidence;
+    }
+    contains.push(rel);
+  };
+  for (const d of dirs.values()) addContains(dirs.has(dirOf(d.metadata.path as string)) ? dirId(dirOf(d.metadata.path as string)) : project.id, d);
+  for (const e of byId.values()) {
+    if (e.kind === 'file') {
+      const d = dirOf(e.file_path!);
+      addContains(d === '' ? project.id : dirId(d), e);
+    } else if (typeof e.metadata.parentId === 'string' && byId.has(e.metadata.parentId)) addContains(e.metadata.parentId, e);
+  }
+
+  // ---- assemble ------------------------------------------------------------------------------
+  const relationships: Relationship[] = [...contains];
+  for (const e of edges.values()) {
+    const rel: Relationship = {
+      id: relationshipId(e.type, e.source, e.target, e.file ?? ''),
+      source_entity_id: e.source,
+      target_entity_id: e.target,
+      relationship_type: e.type,
+      weight: REL_WEIGHTS[e.type],
+      confidence: e.confidence,
+      metadata: {},
+    };
+    if (e.file !== undefined) rel.source_file = e.file;
+    if (e.line !== undefined) rel.line_number = e.line;
+    if (e.evidence !== undefined) rel.evidence = e.evidence;
+    const lines = [...e.lines].sort((a, b) => a - b).slice(0, MAX_LINES_KEPT);
+    if (lines.length > 0) rel.metadata.lines = lines;
+    if (e.type === 'imports' || e.type === 'type-depends-on') {
+      rel.metadata.specifiers = e.specifiers;
+      rel.metadata.forms = [...e.forms].sort();
+      if (e.allDynamic && e.hasValueOrStatic) rel.metadata.dynamic = true;
+    }
+    if (e.groups.size > 0) rel.metadata.groups = [...e.groups].sort();
+    if (e.type === 'references' && e.forms.size > 0) rel.metadata.forms = [...e.forms].sort();
+    relationships.push(rel);
+  }
+
+  const entities = [project, ...dirs.values(), ...byId.values(), ...externals.values()].sort((a, b) => cmp(a.id, b.id));
+  relationships.sort(
+    (a, b) => cmp(a.relationship_type, b.relationship_type) || cmp(a.source_entity_id, b.source_entity_id) || cmp(a.target_entity_id, b.target_entity_id) || cmp(a.id, b.id),
+  );
+  const unresolvedList = [...unresolved.values()].sort((a, b) => cmp(a.id, b.id));
+  const byType: Record<string, number> = {};
+  for (const r of relationships) byType[r.relationship_type] = (byType[r.relationship_type] ?? 0) + 1;
+  return {
+    graph: { entities, relationships, unresolved: unresolvedList },
+    stats: { entities: entities.length, relationships: relationships.length, unresolved: unresolvedList.length, byType, dropped },
+  };
+}

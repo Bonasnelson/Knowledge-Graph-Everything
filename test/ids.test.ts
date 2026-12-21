@@ -47,3 +47,14 @@ describe('relationship ids', () => {
     expect(a).not.toBe(relationshipId('type-depends-on', 'file:a.ts', 'file:b.ts', 'a.ts'));
   });
 });
+
+describe('non-file ids', () => {
+  it('uses the documented prefixes and keeps node: readable', async () => {
+    const { projectId, dirId, externalId } = await import('../src/ids.js');
+    expect(projectId('my proj')).toBe('project:my proj');
+    expect(dirId('src\\a')).toBe('dir:src/a');
+    expect(externalId('node:fs')).toBe('external-module:node:fs');
+    expect(externalId('@s/p')).toBe('external-module:@s/p');
+    expect(externalId('a#b')).toBe('external-module:a%23b');
+  });
+});

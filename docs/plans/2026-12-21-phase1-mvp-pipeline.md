@@ -34,10 +34,11 @@ Rules for every task: tests build secrets and hostile names at run time in a tem
   Test: sections and duplicate heading slugs; relative-link and unique-name references; package.json deps; `__proto__` keys safe; values never stored; YAML alias bomb refused
   Verify: `npx vitest run test/markdown.test.ts test/json.test.ts test/yaml.test.ts` -> passed
   Done: 20 tests pass (83 total), typecheck exit 0, 2026-12-21. `extractFile` routes by language. YAML aliases are never expanded (no toJS), so the bomb test checks speed and a single file entity. `depends-on` refs are sourced from the package.json file entity; task 7 rewrites the root one to the project. Setext headings are not read.
-- [ ] 7. Resolve and validate: module resolution, external modules, unresolved table, duplicate and dangling checks, orphans, invalid types.
+- [x] 7. Resolve and validate: module resolution, external modules, unresolved table, duplicate and dangling checks, orphans, invalid types.
   Files: src/resolve.ts, src/validate.ts, tests
   Test: relative and tsconfig-paths resolution; out-of-root target becomes external; unresolved never an edge; delete B and add C scenarios
   Verify: `npx vitest run test/resolve.test.ts test/validate.test.ts` -> passed
+  Done: 29 tests pass (20 resolve, 9 validate; 115 total), typecheck exit 0, 2026-12-21. `deriveResolverConfig` distils tsconfig and package.json into small JSON (store it in meta in task 8); `resolveGraph` is pure. Delete/add scenarios belong to task 8 (update vs rebuild). Limits: `import {a} from x; export {a}` is not followed as a re-export; inherited `this.m()` calls are dropped; code-name references with no match are dropped and counted, ambiguous ones go to unresolved.
 - [ ] 8. Store and build/update: agentdb SQLite store, raw store, one transaction, temp-and-rename, lock, schema version, move aliases, full rebuild, run history.
   Files: src/store.ts, src/build.ts, tests
   Test: two builds identical; update equals full rebuild; move, delete, edit; empty repo; crash injection keeps old DB; second run blocked; raw DB bytes contain no planted secret

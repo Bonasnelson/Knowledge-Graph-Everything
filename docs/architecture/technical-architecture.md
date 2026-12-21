@@ -61,7 +61,8 @@ Tables: `meta(schema_version, extractor_version, config_hash)`, `files(path, has
 - **`calls`** has confidence 0.6 (parse-only, no scope analysis); resolved only against same-file declarations or directly imported names, skipping names shadowed by a parameter or local of the same name. Impact output shows confidence.
 - **`depends-on`:** project -> dependency from package.json only. Constructor injection is deferred.
 - **`config-property`:** only `package.json` and `tsconfig*.json`, depth <= 3, <= 200 keys per file; lockfiles skipped.
-- **References:** a backtick name needs length >= 4 and exactly one match, or a path form; otherwise unresolved.
+- **References:** a backtick name needs length >= 4 and exactly one match (confidence 0.6), or a path form. A name with several matches is `unresolved: ambiguous`; one with no match is prose and is only counted. A missing path, link or wikilink is `unresolved: not-found`.
+- **Resolver input:** `deriveResolverConfig` reduces tsconfig and package.json to a small JSON (`options`, `packageJsons`, `workspaces`); `resolveGraph` is pure over raw entities, raw refs and that config. Declarations record `metadata.exportNames` (declared, `default`, or alias) so imports follow barrels and `export { a as b }`.
 - **Deny-list hits** are recorded in `files` as `skipped: secret-name` (path only, content never read). `files.error` is redacted.
 - **Test files:** `metadata.isTest` when the name matches `*.test.*`, `*.spec.*` or the path has a `__tests__` or `test`/`tests` directory.
 - **`build` vs `update`:** `update` reuses raw records whose skip key matches; `build --force` ignores them. The skip key hashes only extraction-relevant config.
@@ -69,7 +70,7 @@ Tables: `meta(schema_version, extractor_version, config_hash)`, `files(path, has
 - **Locking:** `.kg/lock` holds pid and time; a lock whose pid is not alive is stale and replaced.
 - **JSON export** carries `schemaVersion`. Cypher export is additive only; re-importing into a used database leaves stale nodes (listed under `losses`). `type-depends-on` maps to `TYPE_DEPENDS_ON`.
 - **`GraphStore`** (all methods async): `open(path)`, `close()`, `transaction(fn)`, `getMeta/setMeta`, `listFiles()`, `getFile(path)`, `putFile(rec, rawEntities, rawRefs)`, `deleteFile(path)`, `rawRecords()`, `replaceDerived({entities, relationships, unresolved, aliases})`, `entities(filter?)`, `relationships(filter?)`, `unresolved()`, `aliases()`, `neighbors(id, {direction, types, depth})`, `recordRun(run)`.
-- **Export types:** `Graph = {entities, relationships, unresolved, meta}`; `Feature = string`; `Problem = {code, message, path?}`. `export` returns `ExportReport {files, losses}`; tests re-parse the written files, and `kg export --verify` runs the same checks on disk.
+- **Export types:** `Graph = {entities, relationships, unresolved, meta}`; `Feature = string`; `Problem = {severity, code, message, path?}`. `export` returns `ExportReport {files, losses}`; tests re-parse the written files, and `kg export --verify` runs the same checks on disk.
 
 ## Export interface
 `ExportAdapter { export(graph, out, options): ExportReport; validate(graph, options): Problem[]; getSupportedFeatures(): Feature[]; getFormatMetadata(): FormatMeta }`, where `ExportReport` lists files written and `losses: string[]`. Phase 1 adapters: json, jsonl, neo4j (cypher, csv), obsidian.

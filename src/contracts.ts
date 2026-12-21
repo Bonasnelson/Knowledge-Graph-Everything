@@ -66,7 +66,11 @@ export interface GraphStore {
 
 export interface Problem {
   severity: 'error' | 'warning';
+  /** Stable machine-readable code, e.g. `dangling-edge`. */
+  code: string;
   message: string;
+  /** The entity, relationship or file the problem is about. */
+  path?: string;
 }
 export type Feature = 'directed' | 'weights' | 'properties' | 'multi-edges' | 'provenance';
 export interface FormatMeta {
