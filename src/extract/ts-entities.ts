@@ -70,7 +70,8 @@ export function analyzeTs(file: ScanFile): TsAnalysis {
   const order: Cand[] = [];
   const refs: RawRef[] = [];
   const scopes: Scope[] = [];
-  const exportedNames = new Set<string>();
+  // local name -> names it is exported under (`export { a as b }`, `export default a`)
+  const exportAliases = new Map<string, string[]>();
 
   function evidenceFor(node: ts.Node, endAt?: number): string {
     const start = node.getStart(sf);
@@ -178,12 +179,12 @@ export function analyzeTs(file: ScanFile): TsAnalysis {
       if (ts.isFunctionDeclaration(node)) {
         const name = node.name?.text ?? (isDefault ? 'default' : undefined);
         if (name === undefined) continue;
-        const fnId = declare('function', q(name), node, { parentId: w.parentId, exported, hasBody: node.body !== undefined, merge: 'overload' });
+        const fnId = declare('function', q(name), node, { parentId: w.parentId, exported, hasBody: node.body !== undefined, merge: 'overload', extra: isDefault ? { isDefault: true } : undefined });
         if (node.body) scopes.push({ id: fnId, node, isMethod: false });
       } else if (ts.isClassDeclaration(node)) {
         const name = node.name?.text ?? (isDefault ? 'default' : undefined);
         if (name === undefined) continue;
-        const id = declare('class', q(name), node, { parentId: w.parentId, exported, merge: 'never' });
+        const id = declare('class', q(name), node, { parentId: w.parentId, exported, merge: 'never', extra: isDefault ? { isDefault: true } : undefined });
         heritage(id, node);
         work.push({ kind: 'members', node, prefix: q(name), parentId: id });
       } else if (ts.isInterfaceDeclaration(node)) {
@@ -212,16 +213,28 @@ export function analyzeTs(file: ScanFile): TsAnalysis {
         const inner = ts.isModuleBlock(node.body) ? node.body.statements : [node.body];
         work.push({ kind: 'statements', nodes: inner, prefix: q(name), parentId: w.parentId });
       } else if (ts.isExportDeclaration(node) && !node.moduleSpecifier && node.exportClause && ts.isNamedExports(node.exportClause)) {
-        for (const el of node.exportClause.elements) exportedNames.add((el.propertyName ?? el.name).text);
+        for (const el of node.exportClause.elements) {
+          const local = (el.propertyName ?? el.name).text;
+          exportAliases.set(local, [...(exportAliases.get(local) ?? []), el.name.text]);
+        }
+      } else if (ts.isExportAssignment(node) && !node.isExportEquals && ts.isIdentifier(node.expression)) {
+        exportAliases.set(node.expression.text, [...(exportAliases.get(node.expression.text) ?? []), 'default']);
       }
     }
   }
 
   for (const c of order) {
-    if (c.entity.metadata.parentId === fileId && exportedNames.has(c.qualified)) {
-      c.entity.metadata.exported = true;
+    const m = c.entity.metadata;
+    if (m.parentId !== fileId) continue;
+    // `exportNames` is what an importer can ask for: the declared name, `default`, or an alias from an export list.
+    const names = new Set<string>(exportAliases.get(c.qualified) ?? []);
+    if (m.exported === true) names.add(m.isDefault === true ? 'default' : c.qualified);
+    if (names.size > 0) {
+      m.exported = true;
       c.entity.visibility = 'public';
+      m.exportNames = [...names].sort();
     }
+    delete m.isDefault;
   }
 
   // Non-exported variables are skipped: they are implementation detail and may hold values we must not store.

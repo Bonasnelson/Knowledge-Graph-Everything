@@ -154,3 +154,23 @@ describe('extractTsEntities', () => {
     expect(extractTsEntities(file('src/a.ts', SRC))).toEqual(r);
   });
 });
+
+describe('exportNames', () => {
+  it('records declared, default and aliased export names for top-level declarations', () => {
+    const r = extractTsEntities(
+      file(
+        'src/e.ts',
+        `export class A {}
+export default class B {}
+function c() {}
+const d = () => 1;
+function hidden() {}
+export { c as cc, d };
+export default hidden;
+`,
+      ),
+    );
+    const names = Object.fromEntries(r.entities.filter((e) => e.kind !== 'file').map((e) => [e.name, e.metadata.exportNames]));
+    expect(names).toEqual({ A: ['A'], B: ['default'], c: ['cc'], d: ['d'], hidden: ['default'] });
+  });
+});
