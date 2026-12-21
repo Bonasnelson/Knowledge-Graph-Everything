@@ -24,10 +24,11 @@ Rules for every task: tests build secrets and hostile names at run time in a tem
   Test: each kind with line range; overloads merge; duplicates `~2`; broken file recorded, run continues; deeply nested expression does not crash
   Verify: `npx vitest run test/ts-entities.test.ts` -> passed
   Done: 16 tests pass (51 total expected), typecheck exit 0, 2026-12-21. `contains` edges are not emitted here: each entity carries `metadata.parentId` and task 7 (resolve) materialises them. extends/implements leave as raw refs for resolve.
-- [ ] 5. TS/JS extractor (b): imports and exports of every form into raw refs, plus calls (resolvable only), with specifiers and evidence.
+- [x] 5. TS/JS extractor (b): imports and exports of every form into raw refs, plus calls (resolvable only), with specifiers and evidence.
   Files: src/extract/ts-imports.ts, test/ts-imports.test.ts
   Test: value 0.9; `import type` 0.1; mixed gives two edges with correct specifiers; `import { type A }` alone is type-only; `export type {} from`; side-effect; require; dynamic
   Verify: `npx vitest run test/ts-imports.test.ts` -> passed
+  Done: 12 tests pass (63 total), typecheck exit 0, 2026-12-21. Entry point is `extractTypeScript` (src/extract/typescript.ts): one parse, then entities, heritage, imports and calls. Type-only vs value split is syntactic.
 - [ ] 6. Markdown, JSON, YAML extractors.
   Files: src/extract/{markdown,json,yaml}.ts, tests
   Test: sections and duplicate heading slugs; relative-link and unique-name references; package.json deps; `__proto__` keys safe; values never stored; YAML alias bomb refused

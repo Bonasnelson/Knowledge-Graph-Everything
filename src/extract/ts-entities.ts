@@ -42,7 +42,24 @@ interface Cand {
   qualified: string;
 }
 
+/** A declaration whose body can contain calls, tied to the entity it belongs to. */
+export interface Scope {
+  id: string;
+  node: ts.Node;
+  isMethod: boolean;
+}
+
+export interface TsAnalysis extends TsExtraction {
+  sf?: ts.SourceFile;
+  scopes: Scope[];
+}
+
 export function extractTsEntities(file: ScanFile): TsExtraction {
+  const { entities, refs, error } = analyzeTs(file);
+  return error === undefined ? { entities, refs } : { entities, refs, error };
+}
+
+export function analyzeTs(file: ScanFile): TsAnalysis {
   const lines = file.content.replace(/\n$/, '').split('\n').length;
   const fileId = entityId('file', file.path);
   const fileEntity: Entity = {
@@ -62,13 +79,14 @@ export function extractTsEntities(file: ScanFile): TsExtraction {
     sf = parseSource(file);
   } catch (err) {
     // A RangeError from a pathological file must not stop the run: record it and move on.
-    return { entities: [fileEntity], refs: [], error: err instanceof RangeError ? 'parser stack overflow' : 'parse failed' };
+    return { entities: [fileEntity], refs: [], scopes: [], error: err instanceof RangeError ? 'parser stack overflow' : 'parse failed' };
   }
   fileEntity.metadata.syntaxErrors = (sf as unknown as { parseDiagnostics?: unknown[] }).parseDiagnostics?.length ?? 0;
 
   const cands = new Map<string, Cand[]>(); // key: kind|qualified
   const order: Cand[] = [];
   const refs: RawRef[] = [];
+  const scopes: Scope[] = [];
   const exportedNames = new Set<string>();
 
   function evidenceFor(node: ts.Node, endAt?: number): string {
@@ -157,7 +175,7 @@ export function extractTsEntities(file: ScanFile): TsExtraction {
         const visibility = ts.isPrivateIdentifier(m.name) || hasModifier(m, ts.SyntaxKind.PrivateKeyword)
           ? 'private'
           : hasModifier(m, ts.SyntaxKind.ProtectedKeyword) ? 'protected' : 'public';
-        declare('method', `${w.prefix}.${name}`, m, {
+        const methodId = declare('method', `${w.prefix}.${name}`, m, {
           parentId: w.parentId,
           exported: false,
           hasBody: m.body !== undefined,
@@ -165,6 +183,7 @@ export function extractTsEntities(file: ScanFile): TsExtraction {
           visibility,
           extra: { static: hasModifier(m, ts.SyntaxKind.StaticKeyword) },
         });
+        if (m.body) scopes.push({ id: methodId, node: m, isMethod: true });
       }
       continue;
     }
@@ -176,7 +195,8 @@ export function extractTsEntities(file: ScanFile): TsExtraction {
       if (ts.isFunctionDeclaration(node)) {
         const name = node.name?.text ?? (isDefault ? 'default' : undefined);
         if (name === undefined) continue;
-        declare('function', q(name), node, { parentId: w.parentId, exported, hasBody: node.body !== undefined, merge: 'overload' });
+        const fnId = declare('function', q(name), node, { parentId: w.parentId, exported, hasBody: node.body !== undefined, merge: 'overload' });
+        if (node.body) scopes.push({ id: fnId, node, isMethod: false });
       } else if (ts.isClassDeclaration(node)) {
         const name = node.name?.text ?? (isDefault ? 'default' : undefined);
         if (name === undefined) continue;
@@ -195,12 +215,13 @@ export function extractTsEntities(file: ScanFile): TsExtraction {
           if (!ts.isIdentifier(d.name)) continue;
           const isFn = d.initializer !== undefined && (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer));
           // Evidence stops at the name: a variable's value is never stored.
-          declare(isFn ? 'function' : 'variable', q(d.name.text), node, {
+          const varId = declare(isFn ? 'function' : 'variable', q(d.name.text), node, {
             parentId: w.parentId,
             exported,
             merge: 'never',
             evidence: evidenceFor(node, d.name.getEnd()),
           });
+          if (isFn && d.initializer) scopes.push({ id: varId, node: d.initializer, isMethod: false });
         }
       } else if (ts.isModuleDeclaration(node) && node.body) {
         const name = ts.isIdentifier(node.name) ? node.name.text : undefined;
@@ -223,5 +244,5 @@ export function extractTsEntities(file: ScanFile): TsExtraction {
   // Non-exported variables are skipped: they are implementation detail and may hold values we must not store.
   const kept = order.filter((c) => c.entity.kind !== 'variable' || c.entity.metadata.exported === true).map((c) => c.entity);
   kept.sort((a, b) => (a.line_start ?? 0) - (b.line_start ?? 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  return { entities: [fileEntity, ...kept], refs };
+  return { entities: [fileEntity, ...kept], refs, sf, scopes };
 }
