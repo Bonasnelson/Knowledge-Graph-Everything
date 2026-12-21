@@ -1,0 +1,220 @@
+import { createHash } from 'node:crypto';
+import { open, readdir, lstat, realpath, readFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join, parse, resolve, sep } from 'node:path';
+import picomatch from 'picomatch';
+import ignore, { type Ignore } from 'ignore';
+import { SECRET_DENY_GLOBS, type KgConfig } from './config.js';
+
+export type SkipReason =
+  | 'secret-deny-list'
+  | 'symlink'
+  | 'outside-root'
+  | 'too-large'
+  | 'binary'
+  | 'long-line'
+  | 'unsupported'
+  | 'unreadable';
+
+export interface ScanFile {
+  path: string;
+  hash: string;
+  size: number;
+  language: string;
+  content: string;
+}
+export interface Skipped {
+  path: string;
+  reason: SkipReason;
+}
+export interface ScanResult {
+  files: ScanFile[];
+  skipped: Skipped[];
+  /** True when the maxFiles limit stopped the scan early. */
+  truncated: boolean;
+}
+export interface ScanOptions {
+  /** Allow a filesystem root or home directory as the scan root. */
+  allowBroadRoot?: boolean;
+  /** Called with the relative path just before a source file is opened. Lets tests prove what was never read. */
+  onOpen?: (path: string) => void;
+}
+
+const LANGUAGES: Record<string, string> = {
+  ts: 'typescript', tsx: 'typescript', mts: 'typescript', cts: 'typescript',
+  js: 'javascript', jsx: 'javascript', mjs: 'javascript', cjs: 'javascript',
+  md: 'markdown', markdown: 'markdown',
+  json: 'json',
+  yaml: 'yaml', yml: 'yaml',
+};
+
+const MATCH_OPTS = { dot: true } as const;
+const SNIFF_BYTES = 8000;
+const MAX_GITIGNORE_BYTES = 1_000_000;
+
+function languageOf(name: string): string | undefined {
+  const dot = name.lastIndexOf('.');
+  return dot <= 0 ? undefined : LANGUAGES[name.slice(dot + 1).toLowerCase()];
+}
+
+function sameDir(a: string, b: string): boolean {
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+interface GitignoreLevel {
+  base: string; // relative dir the .gitignore lives in, '' for the root
+  ig: Ignore;
+}
+
+async function loadGitignore(abs: string): Promise<Ignore | undefined> {
+  try {
+    const st = await lstat(abs);
+    if (!st.isFile() || st.size > MAX_GITIGNORE_BYTES) return undefined;
+    return ignore().add(await readFile(abs, 'utf8'));
+  } catch {
+    return undefined;
+  }
+}
+
+function isGitignored(levels: GitignoreLevel[], rel: string, isDir: boolean): boolean {
+  for (const { base, ig } of levels) {
+    const sub = base === '' ? rel : rel.startsWith(base + '/') ? rel.slice(base.length + 1) : undefined;
+    if (sub === undefined || sub === '') continue;
+    if (ig.ignores(isDir ? sub + '/' : sub)) return true;
+  }
+  return false;
+}
+
+export async function scan(config: KgConfig, opts: ScanOptions = {}): Promise<ScanResult> {
+  const realRoot = await realpath(resolve(config.root));
+  if (!opts.allowBroadRoot) {
+    const broad = [parse(realRoot).root, await realpath(homedir()).catch(() => homedir())];
+    if (broad.some((b) => sameDir(resolve(b), realRoot))) {
+      throw new Error(`Refusing to scan ${realRoot}: it is a filesystem root or home directory. Pass --yes to allow it.`);
+    }
+  }
+
+  // The deny-list is the fixed constant, not config.exclude: config can only add to the excludes.
+  const isDenied = picomatch([...SECRET_DENY_GLOBS], MATCH_OPTS);
+  const isExcluded = picomatch(config.exclude.filter((g) => !SECRET_DENY_GLOBS.includes(g)), MATCH_OPTS);
+  const { limits } = config;
+
+  const files: ScanFile[] = [];
+  const skipped: Skipped[] = [];
+  let truncated = false;
+
+  async function readSource(rel: string, abs: string, language: string): Promise<void> {
+    let real: string;
+    try {
+      real = await realpath(abs);
+    } catch {
+      skipped.push({ path: rel, reason: 'unreadable' });
+      return;
+    }
+    if (!real.startsWith(realRoot + sep)) {
+      skipped.push({ path: rel, reason: 'outside-root' });
+      return;
+    }
+    opts.onOpen?.(rel);
+    let handle;
+    try {
+      handle = await open(abs, 'r');
+      const st = await handle.stat();
+      if (!st.isFile()) {
+        skipped.push({ path: rel, reason: 'unreadable' });
+        return;
+      }
+      if (st.size > limits.maxFileBytes) {
+        skipped.push({ path: rel, reason: 'too-large' });
+        return;
+      }
+      // Enforce the limit on the bytes actually read, not only on the stat size.
+      const buf = Buffer.alloc(limits.maxFileBytes + 1);
+      const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
+      if (bytesRead > limits.maxFileBytes) {
+        skipped.push({ path: rel, reason: 'too-large' });
+        return;
+      }
+      const bytes = buf.subarray(0, bytesRead);
+      if (bytes.subarray(0, SNIFF_BYTES).includes(0)) {
+        skipped.push({ path: rel, reason: 'binary' });
+        return;
+      }
+      const text = bytes.toString('utf8').replace(/^\uFEFF/, '');
+      if (text.split('\n').some((l) => l.length > limits.maxLineLength)) {
+        skipped.push({ path: rel, reason: 'long-line' });
+        return;
+      }
+      files.push({
+        path: rel,
+        hash: createHash('sha256').update(bytes).digest('hex'),
+        size: bytesRead,
+        language,
+        content: text,
+      });
+    } catch {
+      skipped.push({ path: rel, reason: 'unreadable' });
+    } finally {
+      await handle?.close();
+    }
+  }
+
+  async function walk(relDir: string, levels: GitignoreLevel[], denied: boolean): Promise<void> {
+    const absDir = relDir === '' ? realRoot : join(realRoot, relDir);
+    let entries;
+    try {
+      entries = await readdir(absDir, { withFileTypes: true });
+    } catch {
+      skipped.push({ path: relDir || '.', reason: 'unreadable' });
+      return;
+    }
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+
+    let here = levels;
+    if (entries.some((e) => e.name === '.gitignore' && e.isFile())) {
+      const ig = await loadGitignore(join(absDir, '.gitignore'));
+      if (ig) here = [...levels, { base: relDir, ig }];
+    }
+
+    for (const e of entries) {
+      if (truncated) return;
+      const rel = relDir === '' ? e.name : `${relDir}/${e.name}`;
+
+      if (e.isDirectory()) {
+        const dirDenied = denied || isDenied(rel + '/_');
+        // A denied directory is still listed so every file in it can be reported; it is never opened.
+        if (!dirDenied && (isExcluded(rel + '/_') || isGitignored(here, rel, true))) continue;
+        await walk(rel, here, dirDenied);
+        continue;
+      }
+
+      if (denied || isDenied(rel)) {
+        skipped.push({ path: rel, reason: 'secret-deny-list' });
+        continue;
+      }
+      if (isExcluded(rel) || isGitignored(here, rel, false)) continue;
+      if (e.isSymbolicLink()) {
+        skipped.push({ path: rel, reason: 'symlink' });
+        continue;
+      }
+      if (!e.isFile()) continue;
+
+      const language = languageOf(e.name);
+      if (!language) {
+        skipped.push({ path: rel, reason: 'unsupported' });
+        continue;
+      }
+      if (files.length >= limits.maxFiles) {
+        truncated = true;
+        return;
+      }
+      await readSource(rel, join(absDir, e.name), language);
+    }
+  }
+
+  await walk('', [], false);
+
+  files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  skipped.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return { files, skipped, truncated };
+}

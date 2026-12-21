@@ -14,10 +14,11 @@ Rules for every task: tests build secrets and hostile names at run time in a tem
   Test: weights equal the architecture table; ids deterministic, encode/decode round trip, distinct inputs distinct ids; redact removes AKIA/ghp_/sk-/JWT/URL userinfo built at run time
   Verify: `npx vitest run test/schema.test.ts test/ids.test.ts test/redact.test.ts` -> passed
   Done: 24 tests pass in 4 files (schema, ids, redact, config); typecheck exit 0, 2026-12-21
-- [ ] 3. Scanner: deny-list, `.gitignore`, no symlinks/junctions, realpath containment, limits, binary sniff, hash, language, skipped/unsupported report, `.kg` excluded.
+- [x] 3. Scanner: deny-list, `.gitignore`, no symlinks/junctions, realpath containment, limits, binary sniff, hash, language, skipped/unsupported report, `.kg` excluded.
   Files: src/scan.ts, test/scan.test.ts
   Test: secret files never opened; symlink to outside not followed; oversize and binary skipped with reason; repo config cannot remove the deny-list
   Verify: `npx vitest run test/scan.test.ts` -> passed
+  Done: 11 scan tests pass (35 total in 5 files), typecheck exit 0, 2026-12-21. Added deps: picomatch, ignore.
 - [ ] 4. TS/JS extractor (a): file/class/interface/function/method/type/enum/exported variable entities, ranges, `contains`, extends, implements; syntax error tolerated; iterative walk.
   Files: src/extract/ts-entities.ts, test/ts-entities.test.ts
   Test: each kind with line range; overloads merge; duplicates `~2`; broken file recorded, run continues; deeply nested expression does not crash

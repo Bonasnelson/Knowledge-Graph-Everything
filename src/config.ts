@@ -26,12 +26,14 @@ export const DEFAULT_EXCLUDES: readonly string[] = [
 
 export const DEFAULT_LIMITS = {
   maxFileBytes: 1_000_000,
-  maxFiles: 50_000,
+  maxLineLength: 10_000,
+  maxFiles: 20_000,
   maxEvidenceChars: 200,
 } as const;
 
 export interface Limits {
   maxFileBytes: number;
+  maxLineLength: number;
   maxFiles: number;
   maxEvidenceChars: number;
 }
@@ -60,6 +62,7 @@ export function resolveConfig(root: string, user: UserConfig = {}): KgConfig {
     exclude: [...new Set([...SECRET_DENY_GLOBS, ...DEFAULT_EXCLUDES, ...extra])],
     limits: {
       maxFileBytes: positiveInt(user.limits?.maxFileBytes, DEFAULT_LIMITS.maxFileBytes, DEFAULT_LIMITS.maxFileBytes),
+      maxLineLength: DEFAULT_LIMITS.maxLineLength,
       maxFiles: positiveInt(user.limits?.maxFiles, DEFAULT_LIMITS.maxFiles, DEFAULT_LIMITS.maxFiles),
       maxEvidenceChars: DEFAULT_LIMITS.maxEvidenceChars,
     },
