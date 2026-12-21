@@ -4,7 +4,8 @@ Everything here was checked on 2026-12-21 with `npm view`, by inspecting the ins
 
 ## 1. AgentDB (`agentdb` on npm)
 - Version 3.10.1, MIT, Node >= 20.9, repo `ruvnet/agentdb`. It describes itself as "agent memory and vector database": HNSW vector search, episodic memory, a *causal* memory graph, reinforcement learning, MCP tools.
-- It has **no built-in general property-graph API**. `GraphBackend` (nodes, relationships, Cypher, traversal) is declared as *optional*, "available when `@ruvector/graph-node` is installed". That package is not a dependency of agentdb. Not verified: whether it installs and works on Windows.
+- Its core has **no built-in general property-graph API**. `GraphBackend` (nodes, relationships, Cypher, traversal) is declared as *optional*, "available when `@ruvector/graph-node` is installed". Correction (checked after a real `npm install`, found by the Fit review): `@ruvector/graph-node ^2.1.4`, `better-sqlite3 ^12.8.0` and `hnswlib-node` are agentdb's `optionalDependencies`, and on this Windows machine graph-node and its win32 native binary did install, and better-sqlite3 12.11.1 loaded natively. Not verified: graph-node's real API, persistence and behaviour; a later spike decides whether a graph-backend adapter is worth it.
+- The real install is large: 494 packages, about 742 MB, mostly `onnxruntime-node` and `onnxruntime-web` from embedding features (decision 5).
 - Its default storage is SQLite, exposed by `createDatabase(file)`, which prefers `better-sqlite3` and falls back to `sql.js` (WASM). Tested: create, write, close, reopen, and the row persisted (sql.js fallback, Windows, Node 22).
 - Consequence: "AgentDB as primary storage" is realised as AgentDB's SQLite layer holding our own graph tables (entities, relationships, files, runs), behind a `GraphStore` interface. The optional RuVector graph backend is a later adapter, only if it proves reliable. The README must say this plainly.
 

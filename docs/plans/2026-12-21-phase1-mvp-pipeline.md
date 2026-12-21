@@ -1,50 +1,69 @@
 # Plan: Phase 1 MVP pipeline
 Spec: docs/specs/2026-12-21-phase1-mvp-pipeline.md
+Architecture: docs/architecture/technical-architecture.md
 
-- [ ] 1. Scaffold: package.json (ESM, bin `kg`), tsconfig, vitest, MIT LICENSE kept, README stub.
-  Files: package.json, tsconfig.json, vitest.config.ts, src/index.ts
+Rules for every task: tests build secrets and hostile names at run time in a temp dir (never committed); run tests by explicit file path; commit and push after each task.
+
+- [x] 1. Scaffold: package.json, tsconfig, vitest (passWithNoTests), `.gitignore` additions (`.kg/`, `*.db`), CI later.
+  Files: package.json, tsconfig.json, vitest.config.ts, .gitignore
   Test: none: config
-  Verify: `npm test` -> runs, 0 tests ok
-- [ ] 2. Schema, weights, stable ids.
-  Files: src/schema.ts, test/schema.test.ts
-  Test: weights table equals the brief; id builder is deterministic and path-normalised
-  Verify: `npx vitest run schema` -> passed
-- [ ] 3. Scanner: globs, default excludes, secret-file skip, sha256, language by extension, unsupported list.
-  Files: src/scan/scan.ts, test/scan.test.ts, test/fixtures/scan/
-  Test: `.env`, `*.pem`, node_modules never listed or opened; unsupported file reported
-  Verify: `npx vitest run scan` -> passed
-- [ ] 4. TS/JS extractor: file, class, interface, function, method, enum, type, variable entities; imports (value, type-only, mixed, require, re-export); extends, implements, calls (resolved only); line and evidence.
-  Files: src/extract/ts.ts, test/ts.test.ts, test/fixtures/ts-imports/
-  Test: value -> imports 0.9; `import type` -> type-depends-on 0.1; mixed gives two edges with the right source names
-  Verify: `npx vitest run ts` -> passed
-- [ ] 5. Markdown, JSON (package.json deps), YAML extractors with `references`.
+  Verify: `npm test` -> exits 0
+- [ ] 2. Types and contracts: entity kinds, relationship table with weights, confidence, id builder (encode, NFC, `~n`), config schema with limits, `GraphStore` and `ExportAdapter` interfaces, `redact()`, safe-print.
+  Files: src/schema.ts, src/ids.ts, src/config.ts, src/redact.ts, src/contracts.ts, test/schema.test.ts, test/ids.test.ts, test/redact.test.ts
+  Test: weights equal the architecture table; ids deterministic, encode/decode round trip, distinct inputs distinct ids; redact removes AKIA/ghp_/sk-/JWT/URL userinfo built at run time
+  Verify: `npx vitest run test/schema.test.ts test/ids.test.ts test/redact.test.ts` -> passed
+- [ ] 3. Scanner: deny-list, `.gitignore`, no symlinks/junctions, realpath containment, limits, binary sniff, hash, language, skipped/unsupported report, `.kg` excluded.
+  Files: src/scan.ts, test/scan.test.ts
+  Test: secret files never opened; symlink to outside not followed; oversize and binary skipped with reason; repo config cannot remove the deny-list
+  Verify: `npx vitest run test/scan.test.ts` -> passed
+- [ ] 4. TS/JS extractor (a): file/class/interface/function/method/type/enum/exported variable entities, ranges, `contains`, extends, implements; syntax error tolerated; iterative walk.
+  Files: src/extract/ts-entities.ts, test/ts-entities.test.ts
+  Test: each kind with line range; overloads merge; duplicates `~2`; broken file recorded, run continues; deeply nested expression does not crash
+  Verify: `npx vitest run test/ts-entities.test.ts` -> passed
+- [ ] 5. TS/JS extractor (b): imports and exports of every form into raw refs, plus calls (resolvable only), with specifiers and evidence.
+  Files: src/extract/ts-imports.ts, test/ts-imports.test.ts
+  Test: value 0.9; `import type` 0.1; mixed gives two edges with correct specifiers; `import { type A }` alone is type-only; `export type {} from`; side-effect; require; dynamic
+  Verify: `npx vitest run test/ts-imports.test.ts` -> passed
+- [ ] 6. Markdown, JSON, YAML extractors.
   Files: src/extract/{markdown,json,yaml}.ts, tests
-  Test: heading entities; wikilink and backtick reference to a known entity resolves, unknown stays unresolved; secret-looking config values not stored
-  Verify: `npx vitest run markdown json yaml` -> passed
-- [ ] 6. Resolve and validate: module resolution, duplicates, dangling edges, invalid types, orphans, unresolved list.
-  Files: src/graph/resolve.ts, src/graph/validate.ts, tests
-  Test: duplicate id rejected; edge to missing entity reported; unresolved never becomes a confirmed edge
-  Verify: `npx vitest run graph` -> passed
-- [ ] 7. Store on AgentDB SQLite and incremental update (hash skip, changed, deleted, moved alias, history, full rebuild).
-  Files: src/store/*.ts, src/build.ts, tests
-  Test: two builds identical; edit, delete, move cases; persistence after reopen
-  Verify: `npx vitest run store build` -> passed
-- [ ] 8. Analysis: runtime graph (imports only), type graph, cycles, impact, neighbours, hubs.
-  Files: src/analysis/*.ts, tests
-  Test: regression, type-only cycle gives zero runtime cycles; real cycle found; impact excludes type-only
-  Verify: `npx vitest run analysis` -> passed
-- [ ] 9. Exports: JSON, JSONL, Neo4j (Cypher, CSV), Obsidian, adapter interface.
-  Files: src/export/*.ts, tests
-  Test: re-parse every output; wikilinks resolve; user note kept; loss notes present
-  Verify: `npx vitest run export` -> passed
-- [ ] 10. CLI, config, report, docs; run on this repo.
-  Files: src/cli.ts, kg.config.yaml, README.md, docs/usage.md
-  Test: CLI end to end on a fixture in a temp dir
+  Test: sections and duplicate heading slugs; relative-link and unique-name references; package.json deps; `__proto__` keys safe; values never stored; YAML alias bomb refused
+  Verify: `npx vitest run test/markdown.test.ts test/json.test.ts test/yaml.test.ts` -> passed
+- [ ] 7. Resolve and validate: module resolution, external modules, unresolved table, duplicate and dangling checks, orphans, invalid types.
+  Files: src/resolve.ts, src/validate.ts, tests
+  Test: relative and tsconfig-paths resolution; out-of-root target becomes external; unresolved never an edge; delete B and add C scenarios
+  Verify: `npx vitest run test/resolve.test.ts test/validate.test.ts` -> passed
+- [ ] 8. Store and build/update: agentdb SQLite store, raw store, one transaction, temp-and-rename, lock, schema version, move aliases, full rebuild, run history.
+  Files: src/store.ts, src/build.ts, tests
+  Test: two builds identical; update equals full rebuild; move, delete, edit; empty repo; crash injection keeps old DB; second run blocked; raw DB bytes contain no planted secret
+  Verify: `npx vitest run test/store.test.ts test/build.test.ts` -> passed
+- [ ] 9. Analysis: runtime and type graphs, cycles (SCC, self-loops), impact, neighbours, hubs.
+  Files: src/analysis.ts, test/analysis.test.ts
+  Test: regression: type-only cycle gives zero runtime cycles, real cycle found, contains ignored, impact excludes type-only
+  Verify: `npx vitest run test/analysis.test.ts` -> passed
+- [ ] 10. Exports (a): shared safe-writer (slug, containment, manifest, atomic write) and JSON and JSONL adapters.
+  Files: src/export/{writer,json}.ts, tests
+  Test: hostile names; path escape refused; non-manifest file untouched; sorted output identical across runs; parsed back equals graph
+  Verify: `npx vitest run test/export-json.test.ts test/writer.test.ts` -> passed
+- [ ] 11. Exports (b): Neo4j Cypher and CSV.
+  Files: src/export/neo4j.ts, test/export-neo4j.test.ts
+  Test: hostile values round-trip through a statement tokenizer and a CSV parser; only allowlisted labels/types; no DELETE/DROP; loss notes present
+  Verify: `npx vitest run test/export-neo4j.test.ts` -> passed
+- [ ] 12. Exports (c): Obsidian vault.
+  Files: src/export/obsidian.ts, test/export-obsidian.test.ts
+  Test: frontmatter re-parses to input; wikilinks resolve to existing notes; hostile fence/`]]`/Templater text inert; user-edited note skipped and reported; stale cleanup only for manifest files
+  Verify: `npx vitest run test/export-obsidian.test.ts` -> passed
+- [ ] 13. CLI, library index, report, config file loading.
+  Files: src/cli.ts, src/index.ts, src/report.ts, test/cli.test.ts
+  Test: end-to-end on a temp fixture: build, update, analyze cycles (exit 2), export; `--json` output parses; terminal control characters stripped
+  Verify: `npm run build && npx vitest run test/cli.test.ts` -> passed
+- [ ] 14. Docs, CI and real-repo run: README, docs/usage.md, SECURITY.md, CI (Windows and Linux), run on this repo and one pinned public TS repo, record counts and the independent check.
+  Files: README.md, docs/usage.md, docs/validation.md, .github/workflows/ci.yml
+  Test: none: docs; the run is recorded in docs/validation.md
   Verify: `npm run build && npm test && node dist/cli.js build .` -> counts printed
 
 ## Review focus
-- Empty repo or no TS files -> clean report, no crash; tested in task 7.
-- File with a syntax error -> recorded, other files still processed; task 4.
-- Same name in two files -> two distinct ids; task 2.
-- Symlink loop or huge file -> skipped with a note; task 3.
-- Windows paths -> ids use forward slashes; task 2.
+- Empty repo, no TS files -> clean report; task 8.
+- Syntax error in one file -> recorded, others processed; task 4.
+- Same name in two files, overloads, duplicate heading slugs -> distinct stable ids; tasks 2, 4, 6.
+- Symlink loop, huge file, binary named `.ts` -> skipped with reason; task 3.
+- Windows paths and case-colliding names -> forward-slash ids, collision warning; tasks 2, 10.
