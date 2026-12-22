@@ -22,6 +22,7 @@ One canonical knowledge graph of a codebase, with evidence for every edge, expor
 - [Search](#search)
 - [Documents and text](#documents-and-text)
 - [Model extraction](#model-extraction-optional)
+- [Graph Studio (web app)](#graph-studio-web-app)
 - [Use as a library](#use-as-a-library)
 - [Security](#security)
 - [How it works](#how-it-works)
@@ -210,6 +211,18 @@ A model reads each document in parts of about 60,000 characters and returns type
 - The estimate is a range, because the model's output length is not known in advance.
 - If a document gets no usable answer, it falls back to the local extractor and the command says so.
 - `kg build` only: `kg update` does not take `--llm`. The default model is `claude-opus-5-5`; `--llm-model <id>` changes it.
+
+## Graph Studio (web app)
+
+```sh
+cd apps/ui && npm install
+npm run dev       # local page
+npm run build     # static site in apps/ui/dist
+```
+
+Drop files or a folder, or paste a long text, and see the graph. Everything runs in the browser, in a worker: the files do not leave the page. Search, open an item to see its links with evidence quotes, view hubs, cycles and impact, and export any format as a zip. "Improve with a model" is optional: the page counts tokens on the device, shows the cost range, and only calls the model after you confirm. The key stays in memory and is cleared after the run. The built page allows connections only to itself and `https://api.anthropic.com`.
+
+At most 2,500 items are drawn (the best connected); search, analysis and export use all of them, and the page says how many are hidden. PDF reading uses pdf.js.
 
 ## Use as a library
 
