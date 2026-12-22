@@ -2,7 +2,7 @@
 import { createRequire } from 'node:module';
 import { realpathSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Command, CommanderError, Option } from 'commander';
 import { AnalysisError, cycles, hubs, impact, type CycleScope } from './analysis.js';
@@ -10,6 +10,7 @@ import { affectedByChange, diffGraphs, formatDiffMarkdown, shortestPath, unusedC
 import { communities, suggestLayers } from './communities.js';
 import { analyzeHistory } from './history.js';
 import { changedSince, commitHistory, GitError } from './git.js';
+import { watchProject } from './watch.js';
 import { pastedTextFile } from './core/documents/index.js';
 import { LlmError, type LlmClient } from './core/llm/client.js';
 import { createAnthropicClient, DEFAULT_MODEL } from './llm/anthropic.js';
@@ -40,6 +41,8 @@ export interface Io {
   env?: Record<string, string | undefined>;
   /** Replaces the real model client; tests only. */
   llmClient?: (options: { apiKey: string; model?: string }) => Promise<LlmClient>;
+  /** Ends a long-running command such as `kg watch`. Default: never. */
+  signal?: AbortSignal;
 }
 
 /** The most piped text `kg build --text` reads. */
@@ -456,6 +459,40 @@ export async function runCli(argv: string[], io: Io): Promise<number> {
     });
 
   program
+    .command('watch [root]')
+    .description('Update the graph now and whenever files change, until you press Ctrl+C. Keeps "kg mcp" and the analyses current.')
+    .addOption(dbOption())
+    .option('--debounce <ms>', 'wait this long after the last change before updating', '300')
+    .option('--allow-broad-root', 'allow a drive root or home folder as the project root')
+    .option('--documents', 'also read .txt, .pdf and .docx files, and find terms in them and in markdown')
+    .action(async (rootArg: string | undefined, o: { db?: string; debounce: string; allowBroadRoot?: boolean; documents?: boolean }) => {
+      const root = resolve(io.cwd, rootArg ?? '.');
+      if (!/^\d+$/.test(o.debounce) || Number(o.debounce) < 10 || Number(o.debounce) > 60000) throw new CliError('--debounce must be a whole number of milliseconds from 10 to 60000.');
+      if (!(await stat(root).then((s) => s.isDirectory(), () => false))) throw new CliError(`The project folder does not exist or is not a folder: ${safePrint(root)}`);
+      const dbPath = o.db ? resolve(io.cwd, o.db) : undefined;
+      const user = await loadConfigFile(root);
+      let first = true;
+      const update = async () => {
+        const report = await updateGraph({ root, dbPath, user, allowBroadRoot: o.allowBroadRoot, documents: o.documents });
+        // A save that changes nothing in the graph (an ignored file, the same content) stays quiet.
+        if (first || report.filesChanged + report.filesDeleted + report.filesMoved > 0) io.out(`${formatBuild('update', report)}\n`);
+        first = false;
+      };
+      io.out(`Watching ${safePrint(root)}. Press Ctrl+C to stop.\n`);
+      // Keep the graph file out of the watch when it lives inside the project, or each update would trigger the next.
+      const rel = relative(root, dbPath ?? join(root, '.kg', 'graph.db')).replace(/\\/g, '/');
+      const lock = relative(root, join(dirname(dbPath ?? join(root, '.kg', 'graph.db')), 'lock')).replace(/\\/g, '/');
+      await watchProject({
+        root,
+        update,
+        onError: (e) => io.err(`Update failed: ${describe(e)}\n`),
+        debounceMs: Number(o.debounce),
+        ignore: [rel, lock].filter((p) => !p.startsWith('..') && !isAbsolute(p)),
+        signal: io.signal,
+      });
+    });
+
+  program
     .command('mcp [root]')
     .description('Serve the stored graph to an AI agent over MCP on stdin and stdout. Read-only; run "kg build" first.')
     .addOption(dbOption())
@@ -512,7 +549,9 @@ function describe(err: unknown): string {
 // Run only when started as the program, not when imported by tests or the library.
 const entry = process.argv[1];
 if (entry && import.meta.url === pathToFileURL(realpathSync(entry)).href) {
-  runCli(process.argv.slice(2), { out: (s) => void process.stdout.write(s), err: (s) => void process.stderr.write(s), cwd: process.cwd(), stdin: () => {
+  const stop = new AbortController();
+  for (const sig of ['SIGINT', 'SIGTERM'] as const) process.once(sig, () => stop.abort());
+  runCli(process.argv.slice(2), { signal: stop.signal, out: (s) => void process.stdout.write(s), err: (s) => void process.stderr.write(s), cwd: process.cwd(), stdin: () => {
       if (process.stdin.isTTY) throw new CliError('No text on standard input. Pipe some in, for example: cat notes.txt | kg build --text');
       return process.stdin;
     },
