@@ -21,4 +21,5 @@ Scope from `docs/planning/implementation-roadmap.md`: GraphML, GEXF, DOT, Mermai
   Done: 7 tests (typed Int64 and Double values, outE and inE agree on id and ends, hostile text, determinism); 4 mutation checks red; real run on this repo: 720 vertices, 1,391 outgoing and 1,391 incoming edges. Entity and relationship ids are used as element ids unchanged (JSON needs no hashing), which differs from the plan's kg_id property. Not run: loading into TinkerPop.
 - [x] 19. CLI registration, docs (usage, validation, README), decision 7, CI unchanged.
   Done: formats register through ADAPTERS and the CLI lists them; usage, validation and README updated, with the not-verified list extended.
-- [ ] 20. Layer rules: `kg analyze layers` with rules from `kg.config.json` (`layers: [{name, paths:[globs]}]`, each layer may import only the ones listed in `allow`); exit 2 on violations.
+- [x] 20. Layer rules: `kg analyze layers` with rules from `kg.config.json` (`layers: [{name, paths:[globs]}]`, each layer may import only the ones listed in `allow`); exit 2 on violations.
+  Done: `src/layers.ts` (parse and check), `kg analyze layers`, config passthrough, 21 tests including 4 CLI tests; 5 mutation checks red; real run on this repo found 7 true violations, confirmed with grep. Violations are reported per relationship, so one file pair with two edges is two lines.

@@ -13,6 +13,7 @@ Until the package is published, run it from a clone: `npm ci && npm run build`, 
 | `kg analyze cycles` | Import cycles between files. Exit code 2 if any are found. `--scope runtime\|type\|all` (default `runtime`), `--include-dynamic`. |
 | `kg analyze impact <entity>` | Everything that depends on a file or symbol, with depth, edge type and confidence. `--include-types`, `--max-depth <n>`. |
 | `kg analyze neighbors <entity>` | Directly connected entities. `--direction in\|out\|both`, `--depth <n>`. |
+| `kg analyze layers` | Dependencies that break the `layers` rules in `kg.config.json`. Exit code 2 if any are found. |
 | `kg analyze hubs` | Most connected entities. `--top <n>` (default 10), `--kind <kind>`. |
 | `kg export <format> --out <dir>` | Write the graph in another format. `--force`, `--safe-csv`. |
 | `kg report` | Counts by kind and relationship type, and a sample of references that could not be resolved. |
@@ -21,7 +22,7 @@ Every command except `build` and `update` takes `--root <dir>` (default `.`) or 
 
 An `<entity>` is an id such as `file:src/a.ts` or `function:src/a.ts#run`, an id from before a move, or a path relative to the project root.
 
-Exit codes: `0` success, `1` error (bad input, no graph, invalid graph, unsafe output folder), `2` `analyze cycles` found cycles.
+Exit codes: `0` success, `1` error (bad input, no graph, invalid graph, unsafe output folder, no layers configured), `2` `analyze cycles` found cycles or `analyze layers` found a forbidden dependency.
 
 ## Export formats
 
@@ -62,7 +63,20 @@ Optional `kg.config.json` in the project root:
 { "exclude": ["**/generated/**"], "limits": { "maxFileBytes": 200000, "maxFiles": 5000 } }
 ```
 
-It is read as untrusted input: 64 KiB at most, a regular file, a JSON object. Limits can be lowered, not raised. The secret deny-list always applies.
+### Layer rules
+
+```json
+{
+  "layers": [
+    { "name": "ui", "paths": ["src/ui/**"], "allow": ["core"] },
+    { "name": "core", "paths": ["src/core/**"] }
+  ]
+}
+```
+
+`kg analyze layers` lists every dependency from a file in one layer to a file in another layer that the first does not `allow` (a layer may always use itself). It prints each one as `ui -> core: from -> to (type, file:line)` and exits 2 if there are any. A file belongs to the first layer whose globs match it; files in no layer, external modules and structure edges are ignored. Symbol-level edges are checked on the files that hold the symbols. Type-only imports count, because layers describe structure, not run time. With no `layers` set the command exits 1. A bad `layers` setting stops `analyze layers` with a message but does not stop a build.
+
+The config file is read as untrusted input: 64 KiB at most, a regular file, a JSON object. Limits can be lowered, not raised. The secret deny-list always applies.
 
 ## Library
 

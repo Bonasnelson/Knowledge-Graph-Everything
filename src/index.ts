@@ -8,5 +8,7 @@ export { summarize } from './report.js';
 export { resolveConfig } from './config.js';
 export { loadConfigFile } from './config-file.js';
 export * as analyze from './analysis.js';
+export { checkLayers, parseLayers } from './layers.js';
+export type { LayerRule, LayerViolation } from './layers.js';
 export type { Graph, ExportAdapter, ExportOptions, ExportReport, Problem } from './contracts.js';
 export type { Entity, Relationship, Unresolved, EntityKind, RelType } from './schema.js';

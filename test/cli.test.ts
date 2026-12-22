@@ -95,6 +95,47 @@ describe('kg analyze', () => {
     expect(r.out).toContain('No cycles');
   });
 
+  const layersConfig = (layers: unknown) => put('kg.config.json', JSON.stringify({ layers }));
+
+  it('layers exits 2 and names the layers, files and line when a dependency is not allowed', async () => {
+    await layersConfig([
+      { name: 'app', paths: ['src/a.ts', 'src/b.ts', 'src/lone.ts'] },
+      { name: 'types', paths: ['src/types.ts'] },
+    ]);
+    const r = await kg('analyze', 'layers', '--root', 'demo');
+    expect(r.code).toBe(2);
+    expect(r.out).toContain('app -> types: file:src/lone.ts -> file:src/types.ts (type-depends-on, src/lone.ts:1)');
+    const json = JSON.parse((await kg('analyze', 'layers', '--root', 'demo', '--json')).out);
+    expect(json).toHaveLength(1);
+    expect(json[0]).toMatchObject({ fromLayer: 'app', toLayer: 'types', from: 'file:src/lone.ts', to: 'file:src/types.ts', type: 'type-depends-on', line: 1 });
+  });
+
+  it('layers exits 0 when every dependency stays inside a layer or is allowed', async () => {
+    await layersConfig([
+      { name: 'app', paths: ['src/a.ts', 'src/b.ts', 'src/lone.ts'], allow: ['types'] },
+      { name: 'types', paths: ['src/types.ts'] },
+    ]);
+    const r = await kg('analyze', 'layers', '--root', 'demo');
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('No layer violations');
+  });
+
+  it('layers says so, and exits 1, when no layers are configured or the setting is invalid', async () => {
+    const none = await kg('analyze', 'layers', '--root', 'demo');
+    expect(none.code).toBe(1);
+    expect(none.err).toContain('No layers are configured');
+    await layersConfig([{ name: 'app', paths: ['../outside/**'] }]);
+    const bad = await kg('analyze', 'layers', '--root', 'demo');
+    expect(bad.code).toBe(1);
+    expect(bad.err).toContain('kg.config.json layers');
+    expect(bad.err).toContain('inside the project');
+  });
+
+  it('a layers setting does not stop a build, even when it is invalid', async () => {
+    await layersConfig('not a list');
+    expect((await kg('build', 'demo')).code).toBe(0);
+  });
+
   it('impact takes a relative path and lists dependants with depth', async () => {
     await put('src/b.ts', 'export const b = 1;\n');
     await kg('update', 'demo');

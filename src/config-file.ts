@@ -29,7 +29,7 @@ export async function loadConfigFile(root: string): Promise<UserConfig> {
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error(`${CONFIG_FILE} must contain a JSON object.`);
   }
-  const { exclude, limits } = parsed as Record<string, unknown>;
+  const { exclude, limits, layers } = parsed as Record<string, unknown>;
   const lim = limits !== null && typeof limits === 'object' && !Array.isArray(limits) ? (limits as Record<string, unknown>) : {};
-  return { exclude, limits: { maxFileBytes: lim.maxFileBytes, maxFiles: lim.maxFiles } };
+  return { exclude, limits: { maxFileBytes: lim.maxFileBytes, maxFiles: lim.maxFiles }, layers };
 }

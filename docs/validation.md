@@ -4,7 +4,7 @@ What was checked, how, and what was not. All numbers below come from runs on 202
 
 ## Automated tests
 
-`npm test`: 268 tests in 25 files, all passing. `npm run test:sqljs` runs the store and build tests on the pure-JS SQLite fallback: 28 passing. `npm run typecheck` exits 0. Tests use handmade fixture repositories with hand-written expected values: value, type-only and mixed imports, cycles, moves, deletes, crash recovery, hostile names and text in every export format.
+`npm test`: 289 tests in 26 files, all passing. `npm run test:sqljs` runs the store and build tests on the pure-JS SQLite fallback: 28 passing. `npm run typecheck` exits 0. Tests use handmade fixture repositories with hand-written expected values: value, type-only and mixed imports, cycles, moves, deletes, crash recovery, hostile names and text in every export format.
 
 ## Run on this repository
 
@@ -45,6 +45,10 @@ Each format is parsed back by an independent library in the tests (dev dependenc
 | GraphSON | JSON per line; outgoing and incoming edges checked against each other | 720 vertices, 1,391 edges each way |
 
 Hostile text (markup, quotes, Cypher, line separators, NUL, an unpaired surrogate) is part of every test graph. Characters a format cannot hold are replaced and counted in the export notes.
+
+## Layer rules
+
+`kg analyze layers` was run on this repository with a temporary `kg.config.json` (core, extract, export, analysis and app layers; the file was deleted afterwards). It reported 7 violations: each extractor imports the type `ScanFile` from `src/scan.ts`. A `grep` for `scan.js` in `src/extract/` finds the same 7 files and line numbers. Unit tests cover first-match, dot-folders, lifted symbol edges, type-only edges and every rejected setting.
 
 ## Not verified
 

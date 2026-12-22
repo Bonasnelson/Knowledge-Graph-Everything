@@ -48,6 +48,8 @@ export interface KgConfig {
 export interface UserConfig {
   exclude?: unknown;
   limits?: { maxFileBytes?: unknown; maxFiles?: unknown };
+  /** Architecture layer rules. Not used by the build; `kg analyze layers` parses and checks them. */
+  layers?: unknown;
 }
 
 function positiveInt(v: unknown, fallback: number, ceiling: number): number {

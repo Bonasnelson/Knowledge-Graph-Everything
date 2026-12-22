@@ -11,6 +11,7 @@ import { loadConfigFile } from './config-file.js';
 import { exportGraph, FORMATS } from './export/index.js';
 import { ExportError } from './export/writer.js';
 import { entityId } from './ids.js';
+import { checkLayers, parseLayers } from './layers.js';
 import { redact, safePrint } from './redact.js';
 import { formatBuild, formatSummary, summarize } from './report.js';
 import { ENTITY_KINDS, type EntityKind } from './schema.js';
@@ -26,7 +27,8 @@ export interface Io {
 /** A mistake by the person typing the command: reported plainly, exit code 1. */
 class CliError extends Error {}
 
-const EXIT_CYCLES = 2;
+/** `analyze cycles` found cycles, or `analyze layers` found a forbidden dependency. */
+const EXIT_FINDINGS = 2;
 
 function version(): string {
   try {
@@ -111,7 +113,23 @@ export async function runCli(argv: string[], io: Io): Promise<number> {
     .action(async (o: { root: string; db?: string; json?: boolean; scope: CycleScope; includeDynamic?: boolean }) => {
       const found = await withGraph(o, async (g) => cycles(g, { scope: o.scope, includeDynamic: o.includeDynamic }));
       emit(found, () => (found.length === 0 ? 'No cycles found.' : found.map((c) => `Cycle of ${c.nodes.length}: ${c.path.map(safePrint).join(' -> ')}`).join('\n')), !!o.json);
-      if (found.length > 0) code = EXIT_CYCLES;
+      if (found.length > 0) code = EXIT_FINDINGS;
+    });
+
+  analyze
+    .command('layers')
+    .description('Check the layer rules in kg.config.json: each layer may depend only on the layers it allows. Exits 2 on violations.')
+    .addOption(rootOption()).addOption(dbOption()).addOption(jsonOption())
+    .action(async (o: { root: string; db?: string; json?: boolean }) => {
+      const rules = parseLayers((await loadConfigFile(resolve(io.cwd, o.root))).layers);
+      if (rules.length === 0) throw new CliError('No layers are configured. Add "layers" to kg.config.json; see docs/usage.md.');
+      const found = await withGraph(o, async (g) => checkLayers(g, rules));
+      const line = (v: (typeof found)[number]) => {
+        const where = v.sourceFile === undefined ? v.type : `${v.type}, ${v.sourceFile}${v.line === undefined ? '' : `:${v.line}`}`;
+        return `${safePrint(v.fromLayer)} -> ${safePrint(v.toLayer)}: ${safePrint(v.from)} -> ${safePrint(v.to)} (${safePrint(where)})`;
+      };
+      emit(found, () => (found.length === 0 ? 'No layer violations.' : found.map(line).join('\n')), !!o.json);
+      if (found.length > 0) code = EXIT_FINDINGS;
     });
 
   analyze

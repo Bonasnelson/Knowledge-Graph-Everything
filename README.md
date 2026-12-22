@@ -20,6 +20,7 @@ npm ci && npm run build
 node dist/cli.js build /path/to/project
 node dist/cli.js report --root /path/to/project
 node dist/cli.js analyze cycles --root /path/to/project     # exit code 2 if there are cycles
+node dist/cli.js analyze layers --root /path/to/project     # exit code 2 if a layer rule is broken
 node dist/cli.js analyze impact src/store.ts --root /path/to/project
 node dist/cli.js export obsidian --root /path/to/project --out ./vault
 ```
@@ -28,6 +29,6 @@ Commands, formats, config and the library API: [docs/usage.md](docs/usage.md). W
 
 ## Status
 
-Phases 1 and 2 are built and tested (268 tests). Not yet checked against real Neo4j, Obsidian, Gephi or TinkerPop; see the validation record. Design documents are in [docs/](docs/).
+Phases 1 and 2 are built and tested (289 tests). Not yet checked against real Neo4j, Obsidian, Gephi or TinkerPop; see the validation record. Design documents are in [docs/](docs/).
 
 MIT licence.
