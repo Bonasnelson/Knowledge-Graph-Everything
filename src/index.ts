@@ -4,6 +4,8 @@ export { openStore, readGraph, StoreError } from './store.js';
 export type { KgStore } from './store.js';
 export { exportGraph, ADAPTERS, FORMATS } from './export/index.js';
 export { ExportError } from './export/writer.js';
+export { searchGraph, tokenize, SearchError } from './search.js';
+export type { SearchHit, SearchOptions } from './search.js';
 export { summarize } from './report.js';
 export { resolveConfig } from './config.js';
 export { loadConfigFile } from './config-file.js';

@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { Command, CommanderError, Option } from 'commander';
 import { AnalysisError, cycles, hubs, impact, type CycleScope } from './analysis.js';
 import { BuildError, buildGraph, updateGraph, type BuildReport } from './build.js';
+import { searchGraph, SearchError, MAX_SEARCH_LIMIT } from './search.js';
 import { loadConfigFile } from './config-file.js';
 import { exportGraph, FORMATS } from './export/index.js';
 import { ExportError } from './export/writer.js';
@@ -195,6 +196,24 @@ export async function runCli(argv: string[], io: Io): Promise<number> {
     });
 
   program
+    .command('search <query>')
+    .description('Find entities by words in their name, path or description. No model or network needed.')
+    .addOption(rootOption()).addOption(dbOption()).addOption(jsonOption())
+    .addOption(new Option('--limit <n>', `how many to list (at most ${MAX_SEARCH_LIMIT})`).argParser(positiveInt('--limit')).default(10))
+    .addOption(new Option('--kind <kind>', 'only this kind of entity').choices([...ENTITY_KINDS]))
+    .action(async (query: string, o: { root: string; db?: string; json?: boolean; limit: number; kind?: EntityKind }) => {
+      const found = await withGraph(o, async (g) => searchGraph(g, query, { limit: o.limit, ...(o.kind ? { kinds: [o.kind] } : {}) }));
+      emit(
+        found,
+        () =>
+          found.length === 0
+            ? 'No matches.'
+            : found.map((h) => `${h.score}  ${safePrint(h.id)}  (${h.kind}${h.file_path ? `, ${safePrint(h.file_path)}${h.line_start ? `:${h.line_start}` : ''}` : ''})`).join('\n'),
+        !!o.json,
+      );
+    });
+
+  program
     .command('report')
     .description('Counts of what the stored graph holds, and what could not be resolved.')
     .addOption(rootOption()).addOption(dbOption()).addOption(jsonOption())
@@ -218,7 +237,7 @@ function describe(err: unknown): string {
     const shown = err.problems.slice(0, 10).map((p) => `\n  ${safePrint(p.code)}: ${safePrint(p.message)}`);
     return safePrint(err.message) + shown.join('');
   }
-  if (err instanceof CliError || err instanceof BuildError || err instanceof ExportError || err instanceof AnalysisError || err instanceof StoreError) {
+  if (err instanceof CliError || err instanceof BuildError || err instanceof ExportError || err instanceof AnalysisError || err instanceof SearchError || err instanceof StoreError) {
     return safePrint(err.message);
   }
   // Anything else is unexpected; keep the message (paths may hold secrets, so redact) but never a stack trace.

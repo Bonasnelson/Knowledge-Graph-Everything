@@ -165,6 +165,21 @@ describe('kg analyze', () => {
     expect(r.err).toContain('--top');
   });
 
+  it('searches by words, filters by kind, and rejects bad input', async () => {
+    await kg('build', 'demo');
+    const r = JSON.parse((await kg('search', 'lone', '--root', 'demo', '--json')).out);
+    // The variable is named exactly `lone` (5 + 10 bonus); the file `lone.ts` scores 5.
+    expect(r.slice(0, 2).map((h: { id: string }) => h.id)).toEqual(['variable:src/lone.ts#lone', 'file:src/lone.ts']);
+    const k = JSON.parse((await kg('search', 'lone', '--root', 'demo', '--kind', 'variable', '--json')).out);
+    expect(k.map((h: { id: string }) => h.id)).toEqual(['variable:src/lone.ts#lone']);
+    const text = await kg('search', 'zzzqqq', '--root', 'demo');
+    expect([text.code, text.out]).toEqual([0, 'No matches.\n']);
+    const empty = await kg('search', '--root', 'demo', '--', '!!');
+    expect(empty.code).toBe(1);
+    expect(empty.err).toContain('no searchable words');
+    expect((await kg('search', 'a', '--root', 'demo', '--limit', '101')).err).toContain('limit');
+  });
+
   it('does not create a database when none exists', async () => {
     const r = await kg('analyze', 'hubs', '--root', 'nowhere');
     expect(r.code).toBe(1);
