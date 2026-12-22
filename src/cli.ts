@@ -8,6 +8,7 @@ import { Command, CommanderError, Option } from 'commander';
 import { AnalysisError, cycles, hubs, impact, type CycleScope } from './analysis.js';
 import { BuildError, buildGraph, updateGraph, type BuildReport } from './build.js';
 import { searchGraph, SearchError, MAX_SEARCH_LIMIT } from './search.js';
+import { createAgentDbEmbedder, embedderForSearch, embedGraph, EmbedError, semanticSearch, type Embedder } from './embed.js';
 import { findEntityId } from './lookup.js';
 import { loadConfigFile } from './config-file.js';
 import { exportGraph, FORMATS } from './export/index.js';
@@ -23,6 +24,8 @@ export interface Io {
   out(text: string): void;
   err(text: string): void;
   cwd: string;
+  /** Replaces the real embedding model; tests only. */
+  embedder?: () => Promise<Embedder>;
 }
 
 /** A mistake by the person typing the command: reported plainly, exit code 1. */
@@ -197,8 +200,12 @@ export async function runCli(argv: string[], io: Io): Promise<number> {
     .addOption(rootOption()).addOption(dbOption()).addOption(jsonOption())
     .addOption(new Option('--limit <n>', `how many to list (at most ${MAX_SEARCH_LIMIT})`).argParser(positiveInt('--limit')).default(10))
     .addOption(new Option('--kind <kind>', 'only this kind of entity').choices([...ENTITY_KINDS]))
-    .action(async (query: string, o: { root: string; db?: string; json?: boolean; limit: number; kind?: EntityKind }) => {
-      const found = await withGraph(o, async (g) => searchGraph(g, query, { limit: o.limit, ...(o.kind ? { kinds: [o.kind] } : {}) }));
+    .option('--semantic', 'rank by meaning instead of words; needs "kg embed" first')
+    .action(async (query: string, o: { root: string; db?: string; json?: boolean; limit: number; kind?: EntityKind; semantic?: boolean }) => {
+      const opts = { limit: o.limit, ...(o.kind ? { kinds: [o.kind] } : {}) };
+      const found = await withGraph(o, async (g, store) =>
+        o.semantic ? semanticSearch(g, store, await embedderForSearch(store, io.embedder), query, opts) : searchGraph(g, query, opts),
+      );
       emit(
         found,
         () =>
@@ -207,6 +214,18 @@ export async function runCli(argv: string[], io: Io): Promise<number> {
             : found.map((h) => `${h.score}  ${safePrint(h.id)}  (${h.kind}${h.file_path ? `, ${safePrint(h.file_path)}${h.line_start ? `:${h.line_start}` : ''}` : ''})`).join('\n'),
         !!o.json,
       );
+    });
+
+  program
+    .command('embed')
+    .description('Make a vector per entity for "kg search --semantic". Loads an embedding model: the first run downloads about 90 MB.')
+    .addOption(rootOption()).addOption(dbOption()).addOption(jsonOption())
+    .action(async (o: { root: string; db?: string; json?: boolean }) => {
+      const result = await withGraph(o, async (g, store) => {
+        io.err('Loading the embedding model (the first run downloads about 90 MB)...\n');
+        return embedGraph(g, store, await (io.embedder ?? createAgentDbEmbedder)());
+      });
+      emit(result, () => `Embedded ${result.embedded}, kept ${result.kept}, removed ${result.removed}.`, !!o.json);
     });
 
   program
@@ -227,7 +246,7 @@ export async function runCli(argv: string[], io: Io): Promise<number> {
       const db = dbFor({ root: rootArg ?? '.', db: o.db });
       if (!(await stat(db).then((s) => s.isFile(), () => false))) throw new CliError(`No graph found at ${safePrint(db)}. Run "kg build" first.`);
       const { serveMcp } = await import('./mcp.js');
-      await serveMcp({ root, db });
+      await serveMcp({ root, db, ...(io.embedder ? { embedder: io.embedder } : {}) });
     });
 
   try {
@@ -245,7 +264,7 @@ function describe(err: unknown): string {
     const shown = err.problems.slice(0, 10).map((p) => `\n  ${safePrint(p.code)}: ${safePrint(p.message)}`);
     return safePrint(err.message) + shown.join('');
   }
-  if (err instanceof CliError || err instanceof BuildError || err instanceof ExportError || err instanceof AnalysisError || err instanceof SearchError || err instanceof StoreError) {
+  if (err instanceof CliError || err instanceof BuildError || err instanceof ExportError || err instanceof AnalysisError || err instanceof SearchError || err instanceof EmbedError || err instanceof StoreError) {
     return safePrint(err.message);
   }
   // Anything else is unexpected; keep the message (paths may hold secrets, so redact) but never a stack trace.

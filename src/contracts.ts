@@ -49,6 +49,14 @@ export interface RelationshipFilter {
   target?: string;
 }
 
+/** One stored vector. `textHash` says which text it was made from, so a changed entity is noticed. */
+export interface EmbeddingRow {
+  entityId: string;
+  textHash: string;
+  model: string;
+  vector: Float32Array;
+}
+
 export interface GraphStore {
   open(path: string): Promise<void>;
   close(): Promise<void>;
@@ -69,6 +77,11 @@ export interface GraphStore {
   /** Old id -> new id for entities that moved; lets lookups by an old id still find the entity. */
   aliases(): Promise<Record<string, string>>;
   neighbors(id: string, opts: { direction: 'in' | 'out' | 'both'; types?: RelType[]; depth?: number }): Promise<Entity[]>;
+  /** Vectors made with this model. */
+  embeddings(model: string): Promise<EmbeddingRow[]>;
+  putEmbeddings(rows: EmbeddingRow[]): Promise<void>;
+  /** Delete vectors of other models and of entities that no longer exist; returns how many went. */
+  pruneEmbeddings(model: string): Promise<number>;
   recordRun(run: RunRecord): Promise<void>;
   lastRun(): Promise<RunRecord | undefined>;
 }

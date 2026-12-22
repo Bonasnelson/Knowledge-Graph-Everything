@@ -6,6 +6,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createMcpServer } from '../src/mcp.js';
 import { runCli } from '../src/cli.js';
+import type { Embedder } from '../src/embed.js';
 
 let base: string;
 
@@ -23,9 +24,9 @@ async function repo(name: string, files: Record<string, string>, build = true): 
   return root;
 }
 
-async function connect(root: string): Promise<Client> {
+async function connect(root: string, embedder?: () => Promise<Embedder>): Promise<Client> {
   const [a, b] = InMemoryTransport.createLinkedPair();
-  await createMcpServer({ root }).connect(a);
+  await createMcpServer({ root, ...(embedder ? { embedder } : {}) }).connect(a);
   const client = new Client({ name: 'test', version: '0' });
   await client.connect(b);
   return client;
@@ -163,6 +164,49 @@ describe('mcp server', () => {
     const r = await call(main, 'get_entity', { id: 'file:nope.ts' });
     expect(r.error).toBe(true);
     expect(r.text).toBe('No entity matches that id. Use search to find one.');
+  });
+});
+
+/** Two dimensions: how often "handler" and "alpha" occur in the text. */
+const fakeModel = (active: Embedder['active'] = 'transformers'): Embedder => {
+  const vec = (t: string) => new Float32Array(['handler', 'alpha'].map((w) => t.toLowerCase().split(w).length - 1));
+  return { model: 'fake-2', dimension: 2, active, embedPassages: async (ts) => ts.map(vec), embedQuery: async (t) => vec(t) };
+};
+const semFiles = { 'package.json': JSON.stringify({ name: 'sem' }), 'src/a.ts': 'export class Alpha { run() {} }\n', 'app.py': 'class Handler: ...\n' };
+
+describe('mcp semantic search', () => {
+  it('ranks by stored vectors when asked, and lexical stays the default', async () => {
+    const root = await repo('sem', semFiles);
+    const io = { out: () => {}, err: () => {}, cwd: base, embedder: async () => fakeModel() };
+    expect(await runCli(['embed', '--root', root], io)).toBe(0);
+    const c = await connect(root, async () => fakeModel());
+    const r = await call(c, 'search', { query: 'handler', mode: 'semantic' });
+    expect(r.data.map((h: { id: string; score: number }) => [h.id, h.score])).toEqual([['class:app.py#Handler', 1]]);
+    // The kind filter drops Alpha's method, which also mentions "Alpha".
+    const a = await call(c, 'search', { query: 'alpha', mode: 'semantic', kind: 'class' });
+    expect(a.data.map((h: { id: string }) => h.id)).toEqual(['class:src/a.ts#Alpha']);
+    // Lexical search on the same server still needs every word to match.
+    expect((await call(c, 'search', { query: 'handler alpha' })).data).toEqual([]);
+    await c.close();
+  });
+
+  it('asks for "kg embed" without loading any model, and hides a model failure', async () => {
+    const root = await repo('sem-bare', semFiles);
+    const c = await connect(root);
+    const r = await call(c, 'search', { query: 'handler', mode: 'semantic' });
+    expect([r.error, r.text]).toEqual([true, 'No embeddings are stored for this graph. Run "kg embed" first.']);
+    await c.close();
+
+    const mock = await connect(root, async () => fakeModel('mock'));
+    const m = await call(mock, 'search', { query: 'handler', mode: 'semantic' });
+    // Not embedded yet, so the first failure is the missing vectors; embed with a real-looking model, then ask with a mock one.
+    expect(m.error).toBe(true);
+    const io = { out: () => {}, err: () => {}, cwd: base, embedder: async () => fakeModel() };
+    expect(await runCli(['embed', '--root', root], io)).toBe(0);
+    const again = await call(mock, 'search', { query: 'handler', mode: 'semantic' });
+    expect([again.error, again.text]).toEqual([true, 'The embedding model is not available here. Use mode "lexical".']);
+    expect((await call(mock, 'search', { query: 'handler', mode: 'nonsense' })).error).toBe(true);
+    await mock.close();
   });
 });
 

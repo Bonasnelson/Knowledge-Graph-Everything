@@ -10,6 +10,7 @@ import { checkLayers, parseLayers } from './layers.js';
 import { findEntityId } from './lookup.js';
 import { summarize } from './report.js';
 import { ENTITY_KINDS } from './schema.js';
+import { embedderForSearch, EmbedError, semanticSearch, type Embedder } from './embed.js';
 import { MAX_QUERY_LENGTH, MAX_SEARCH_LIMIT, SearchError, searchGraph } from './search.js';
 import { openStore, readGraph, StoreError } from './store.js';
 
@@ -17,6 +18,8 @@ export interface McpOptions {
   /** Project folder. The graph is read from `<root>/.kg/graph.db` unless `db` is given. */
   root: string;
   db?: string;
+  /** Replaces the real embedding model; tests only. */
+  embedder?: () => Promise<Embedder>;
 }
 
 /** A problem the caller can fix by changing its request; its message is safe to show. */
@@ -61,6 +64,15 @@ export function createMcpServer(opts: McpOptions): McpServer {
   const server = new McpServer({ name: 'knowledge-graph-everything', version: '0.1.0' }, { instructions: SERVER_NOTES });
   const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
 
+  // The real model takes seconds to load, so it is loaded once, on the first semantic search.
+  let loaded: Promise<Embedder> | undefined;
+  function embedder(store: Awaited<ReturnType<typeof openStore>>): Promise<Embedder> {
+    if (opts.embedder) return opts.embedder();
+    loaded ??= embedderForSearch(store);
+    loaded.catch(() => (loaded = undefined));
+    return loaded;
+  }
+
   /** Every tool answers with one JSON text block; a request the caller can fix is an error result, anything else is logged here only. */
   function reply(run: () => Promise<unknown>) {
     return run().then(
@@ -69,8 +81,9 @@ export function createMcpServer(opts: McpOptions): McpServer {
         const known = err instanceof ToolError || err instanceof AnalysisError || err instanceof SearchError;
         // A store error names the database path, so the client gets a fixed sentence and the server log gets the detail.
         const store = err instanceof StoreError;
+        const model = err instanceof EmbedError;
         if (!known) process.stderr.write(`kg mcp: ${err instanceof Error ? err.stack ?? err.message : String(err)}\n`);
-        const text = known ? (err as Error).message : store ? 'The graph database cannot be used. Run "kg build" again.' : 'Internal error; see the server log.';
+        const text = known ? (err as Error).message : store ? 'The graph database cannot be used. Run "kg build" again.' : model ? 'The embedding model is not available here. Use mode "lexical".' : 'Internal error; see the server log.';
         return { isError: true, content: [{ type: 'text' as const, text }] };
       },
     );
@@ -84,10 +97,17 @@ export function createMcpServer(opts: McpOptions): McpServer {
         query: z.string().min(1).max(MAX_QUERY_LENGTH),
         limit: z.number().int().min(1).max(MAX_SEARCH_LIMIT).default(10),
         kind: kindArg.optional(),
+        mode: z.enum(['lexical', 'semantic']).default('lexical').describe('semantic ranks by meaning and needs "kg embed" to have been run; lexical needs every word to match'),
       },
       annotations: readOnly,
     },
-    ({ query, limit, kind }) => reply(() => withGraph((g) => searchGraph(g, query, { limit, ...(kind ? { kinds: [kind] } : {}) }))),
+    ({ query, limit, kind, mode }) =>
+      reply(() =>
+        withGraph(async (g, store) => {
+          const o = { limit, ...(kind ? { kinds: [kind] } : {}) };
+          return mode === 'semantic' ? semanticSearch(g, store, await embedder(store), query, o) : searchGraph(g, query, o);
+        }),
+      ),
   );
 
   server.registerTool(

@@ -1,7 +1,7 @@
 import { mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { createDatabase } from 'agentdb/db-fallback';
-import type { EntityFilter, FileRecord, Graph, GraphStore, RawRef, RelationshipFilter, RunRecord } from './contracts.js';
+import type { EmbeddingRow, EntityFilter, FileRecord, Graph, GraphStore, RawRef, RelationshipFilter, RunRecord } from './contracts.js';
 import { redact } from './redact.js';
 import type { Entity, RelType, Relationship, Unresolved } from './schema.js';
 
@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS relationships (id TEXT PRIMARY KEY, type TEXT NOT NUL
 CREATE TABLE IF NOT EXISTS unresolved (id TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS aliases (old_id TEXT PRIMARY KEY, new_id TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS runs (seq INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS embeddings (entity_id TEXT PRIMARY KEY, text_hash TEXT NOT NULL, model TEXT NOT NULL, dim INTEGER NOT NULL, vector TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_entities_kind ON entities(kind);
 CREATE INDEX IF NOT EXISTS idx_entities_file ON entities(file_path);
 CREATE INDEX IF NOT EXISTS idx_rel_type ON relationships(type);
@@ -283,12 +284,44 @@ export async function openStore(path: string): Promise<KgStore> {
     async recordRun(run: RunRecord) {
       q('INSERT INTO runs (data) VALUES (?)').run(JSON.stringify(run));
     },
+    async embeddings(model) {
+      const out: EmbeddingRow[] = [];
+      for (const r of q('SELECT entity_id, text_hash, model, dim, vector FROM embeddings WHERE model = ? ORDER BY entity_id').all(model)) {
+        // A damaged row decodes to the wrong size; callers compare it with the model's dimension and embed that entity again.
+        out.push({ entityId: String(r.entity_id), textHash: String(r.text_hash), model: String(r.model), vector: decodeVector(String(r.vector)) });
+      }
+      return out;
+    },
+    async putEmbeddings(rows) {
+      for (const r of rows) {
+        if (r.vector.length === 0 || !r.vector.every(Number.isFinite)) throw new StoreError(`Refusing to store an empty or non-finite vector for ${r.entityId}.`);
+        q('INSERT OR REPLACE INTO embeddings (entity_id, text_hash, model, dim, vector) VALUES (?, ?, ?, ?, ?)').run(r.entityId, r.textHash, r.model, r.vector.length, encodeVector(r.vector));
+      }
+      db.save?.();
+    },
+    async pruneEmbeddings(model) {
+      const where = 'model <> ? OR entity_id NOT IN (SELECT id FROM entities)';
+      const n = Number(q(`SELECT COUNT(*) AS n FROM embeddings WHERE ${where}`).get(model)?.n ?? 0);
+      if (n > 0) q(`DELETE FROM embeddings WHERE ${where}`).run(model);
+      db.save?.();
+      return n;
+    },
     async lastRun() {
       const row = q('SELECT data FROM runs ORDER BY seq DESC LIMIT 1').get();
       return row ? parse<RunRecord>(row) : undefined;
     },
   };
   return store;
+}
+
+/** Float32 bytes as base64: text, so both engines store it the same way. */
+function encodeVector(v: Float32Array): string {
+  return Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString('base64');
+}
+function decodeVector(text: string): Float32Array {
+  const b = Buffer.from(text, 'base64');
+  if (b.length % 4 !== 0) return new Float32Array(0);
+  return new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
 }
 
 function toFileRecord(r: Record<string, unknown>): FileRecord {

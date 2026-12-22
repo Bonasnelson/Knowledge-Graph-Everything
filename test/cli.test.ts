@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, writeFile, rm, readFile, readdir } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCli } from '../src/cli.js';
+import type { Embedder } from '../src/embed.js';
 
 let base: string;
 let root: string;
@@ -17,6 +18,18 @@ async function kg(...args: string[]): Promise<{ code: number; out: string; err: 
   let out = '';
   let err = '';
   const code = await runCli(args, { out: (s) => (out += s), err: (s) => (err += s), cwd: base });
+  return { code, out, err };
+}
+
+/** Two dimensions: how often "lone" and "types" occur in the text. */
+function fakeModel(active: Embedder['active'] = 'transformers'): Embedder {
+  const vec = (t: string) => new Float32Array(['lone', 'types'].map((w) => t.toLowerCase().split(w).length - 1));
+  return { model: 'fake-2', dimension: 2, active, embedPassages: async (ts) => ts.map(vec), embedQuery: async (t) => vec(t) };
+}
+async function kgWith(embedder: Embedder, ...args: string[]): Promise<{ code: number; out: string; err: string }> {
+  let out = '';
+  let err = '';
+  const code = await runCli(args, { out: (s) => (out += s), err: (s) => (err += s), cwd: base, embedder: async () => embedder });
   return { code, out, err };
 }
 
@@ -178,6 +191,29 @@ describe('kg analyze', () => {
     expect(empty.code).toBe(1);
     expect(empty.err).toContain('no searchable words');
     expect((await kg('search', 'a', '--root', 'demo', '--limit', '101')).err).toContain('limit');
+  });
+
+  it('embeds, searches by meaning, and refuses without vectors or with a mock model', async () => {
+    await kg('build', 'demo');
+    const none = await kgWith(fakeModel(), 'search', 'lone', '--semantic', '--root', 'demo');
+    expect([none.code, none.err]).toEqual([1, 'error: No embeddings are stored for this graph. Run "kg embed" first.\n']);
+
+    const mock = await kgWith(fakeModel('mock'), 'embed', '--root', 'demo');
+    expect(mock.code).toBe(1);
+    expect(mock.err).toContain('did not load');
+
+    const first = JSON.parse((await kgWith(fakeModel(), 'embed', '--root', 'demo', '--json')).out);
+    expect(first.embedded).toBeGreaterThan(5);
+    expect(first).toMatchObject({ kept: 0, removed: 0 });
+    const again = JSON.parse((await kgWith(fakeModel(), 'embed', '--root', 'demo', '--json')).out);
+    expect(again).toEqual({ embedded: 0, kept: first.embedded, removed: 0 });
+
+    // "lone" occurs twice in both the file and the variable text, so both are parallel to the query.
+    const hits = JSON.parse((await kgWith(fakeModel(), 'search', 'lone', '--semantic', '--root', 'demo', '--json')).out);
+    expect(hits.map((h: { id: string; score: number }) => [h.id, h.score])).toEqual([
+      ['file:src/lone.ts', 1],
+      ['variable:src/lone.ts#lone', 1],
+    ]);
   });
 
   it('mcp refuses to start without a graph and creates nothing', async () => {
