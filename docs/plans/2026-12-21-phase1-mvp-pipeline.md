@@ -59,7 +59,8 @@ Rules for every task: tests build secrets and hostile names at run time in a tem
   Test: hostile values round-trip through a statement tokenizer and a CSV parser; only allowlisted labels/types; no DELETE/DROP; loss notes present
   Verify: `npx vitest run test/export-neo4j.test.ts` -> passed
   Done: 10 tests pass (202 total), typecheck exit 0, 2026-12-21. Two adapters, `neo4j-cypher` (`graph.cypher`, one statement per line, `CREATE CONSTRAINT IF NOT EXISTS` and `MERGE` only) and `neo4j-csv` (`nodes.csv`, `relationships.csv` in neo4j-admin import layout, RFC 4180 with CRLF, `--safe-csv` guard). Labels and types come from fixed tables. A mutation check (stop escaping `'`) made two tests fail. NOT verified: no Neo4j is installed here, so neither output has been imported into a database; tests use a small tokenizer and CSV reader. Shared helpers moved to `src/export/common.ts`.
-- [ ] 12. Exports (c): Obsidian vault.
+- [x] 12. Exports (c): Obsidian vault.
+  Done: 9 tests pass (211 total), typecheck exit 0, 2026-12-21. Notes only for project, directories, files and external modules; symbols are listed inside their file note. Frontmatter is built with the `yaml` package; names are escaped, descriptions fenced with a longer fence, wikilinks point only to notes that exist. A mutation check (narrow the escape set) made a test fail. `makeSlugger` now takes `(name, key)`. NOT verified: output was never opened in real Obsidian; tests use their own frontmatter and link parsers.
   Files: src/export/obsidian.ts, test/export-obsidian.test.ts
   Test: frontmatter re-parses to input; wikilinks resolve to existing notes; hostile fence/`]]`/Templater text inert; user-edited note skipped and reported; stale cleanup only for manifest files
   Verify: `npx vitest run test/export-obsidian.test.ts` -> passed

@@ -53,13 +53,14 @@ function checkRel(rel: string): string[] {
  * separators, `:`, device names, 500 characters, unicode) gives a name that is safe on every OS, the
  * same on every run, and different for names that differ only by case.
  */
-export function makeSlugger(): (name: string) => string {
+export function makeSlugger(): (name: string, key?: string) => string {
   const given = new Map<string, string>();
   const owner = new Map<string, string>(); // lowercased result -> original name
-  return (name) => {
-    const known = given.get(name);
+  // `key` tells apart entities that share a display name; it defaults to the name itself.
+  return (name, key = name) => {
+    const known = given.get(key);
     if (known !== undefined) return known;
-    const digest = sha256(name.normalize('NFC'));
+    const digest = sha256(key.normalize('NFC'));
     const words = name
       .normalize('NFKD')
       .replace(/[^A-Za-z0-9._-]+/g, '-')
@@ -71,10 +72,10 @@ export function makeSlugger(): (name: string) => string {
     const stem = words === '' ? 'x' : RESERVED.test(words) ? `f-${words}` : words;
     for (let len = 8; ; len += 4) {
       const slug = `${stem}-${digest.slice(0, len)}`;
-      const key = slug.toLowerCase();
-      if (!owner.has(key) || owner.get(key) === name) {
-        owner.set(key, name);
-        given.set(name, slug);
+      const lower = slug.toLowerCase();
+      if (!owner.has(lower) || owner.get(lower) === key) {
+        owner.set(lower, key);
+        given.set(key, slug);
         return slug;
       }
     }
