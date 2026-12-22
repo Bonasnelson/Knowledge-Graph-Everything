@@ -27,6 +27,8 @@ export interface AnthropicClientOptions {
   /** Set when running in a browser page, where the SDK refuses to run unless told it is deliberate. */
   browser?: boolean;
   baseURL?: string;
+  /** Carries the requests instead of the platform's fetch. The desktop app uses it to send them through its native side. */
+  fetch?: typeof fetch;
   /** A module to use instead of the installed SDK. Tests only. */
   sdk?: SdkModule;
   /** How to load the SDK. Tests only. */
@@ -51,6 +53,7 @@ export async function createAnthropicClient(options: AnthropicClientOptions): Pr
   const client = new sdk.default({
     apiKey,
     ...(options.baseURL === undefined ? {} : { baseURL: options.baseURL }),
+    ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
     ...(options.browser === true ? { dangerouslyAllowBrowser: true } : {}),
   });
 

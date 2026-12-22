@@ -39,6 +39,16 @@ const reply = (text: string, stop_reason = 'end_turn') => ({ stop_reason, conten
 const KEY = ['sk', 'ant', 'test', 'abcdefghijklmnop'].join('-'); // built at run time
 
 describe('createAnthropicClient', () => {
+  it('hands a custom fetch to the SDK, so a host can carry the requests, and not when none is given', async () => {
+    const seen: Seen = {};
+    const carry = (async () => new Response('{}')) as unknown as typeof fetch;
+    await createAnthropicClient({ apiKey: KEY, fetch: carry, sdk: fakeSdk(() => reply('{}'), seen) });
+    expect(seen.ctor!.fetch).toBe(carry);
+    const plain: Seen = {};
+    await createAnthropicClient({ apiKey: KEY, sdk: fakeSdk(() => reply('{}'), plain) });
+    expect('fetch' in plain.ctor!).toBe(false);
+  });
+
   it('sends one streamed request with the schema, no tools, and the key only to the SDK', async () => {
     const seen: Seen = {};
     const client = await createAnthropicClient({ apiKey: KEY, sdk: fakeSdk(() => reply('{"entities":[],"relations":[]}'), seen) });
