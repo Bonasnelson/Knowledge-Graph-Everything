@@ -3,6 +3,24 @@
   "version": "0.1.0",
   "description": "Build one canonical knowledge graph of a codebase and export it to Neo4j, Obsidian and other formats.",
   "license": "MIT",
+  "author": "King Bonas",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Bonasnelson/Knowledge-Graph-Everything.git"
+  },
+  "homepage": "https://github.com/Bonasnelson/Knowledge-Graph-Everything#readme",
+  "bugs": {
+    "url": "https://github.com/Bonasnelson/Knowledge-Graph-Everything/issues"
+  },
+  "keywords": [
+    "knowledge-graph",
+    "code-graph",
+    "dependency-graph",
+    "neo4j",
+    "obsidian",
+    "mcp",
+    "cli"
+  ],
   "type": "module",
   "engines": {
     "node": ">=20.9.0"
@@ -19,6 +37,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build",
     "test": "vitest run",
     "test:sqljs": "vitest run -c vitest.sqljs.config.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
