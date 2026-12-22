@@ -8,10 +8,10 @@ import { Command, CommanderError, Option } from 'commander';
 import { AnalysisError, cycles, hubs, impact, type CycleScope } from './analysis.js';
 import { BuildError, buildGraph, updateGraph, type BuildReport } from './build.js';
 import { searchGraph, SearchError, MAX_SEARCH_LIMIT } from './search.js';
+import { findEntityId } from './lookup.js';
 import { loadConfigFile } from './config-file.js';
 import { exportGraph, FORMATS } from './export/index.js';
 import { ExportError } from './export/writer.js';
-import { entityId } from './ids.js';
 import { checkLayers, parseLayers } from './layers.js';
 import { redact, safePrint } from './redact.js';
 import { formatBuild, formatSummary, summarize } from './report.js';
@@ -66,14 +66,10 @@ export async function runCli(argv: string[], io: Io): Promise<number> {
     }
   }
 
-  /** An entity id as written, an id that moved, or a path relative to the project root. */
   function resolveId(graph: Graph, aliases: Record<string, string>, arg: string): string {
-    if (graph.entities.some((e) => e.id === arg)) return arg;
-    const moved = Object.hasOwn(aliases, arg) ? aliases[arg] : undefined;
-    if (moved !== undefined) return moved;
-    const asFile = entityId('file', arg);
-    if (graph.entities.some((e) => e.id === asFile)) return asFile;
-    throw new CliError(`No entity matches "${safePrint(arg)}". Use an id such as file:src/a.ts, or a path relative to the project root.`);
+    const id = findEntityId(graph, aliases, arg);
+    if (id === undefined) throw new CliError(`No entity matches "${safePrint(arg)}". Use an id such as file:src/a.ts, or a path relative to the project root.`);
+    return id;
   }
 
   const program = new Command('kg')
@@ -220,6 +216,18 @@ export async function runCli(argv: string[], io: Io): Promise<number> {
     .action(async (o: { root: string; db?: string; json?: boolean }) => {
       const s = await withGraph(o, async (g, store) => summarize(g, await store.lastRun()));
       emit(s, () => formatSummary(s), !!o.json);
+    });
+
+  program
+    .command('mcp [root]')
+    .description('Serve the stored graph to an AI agent over MCP on stdin and stdout. Read-only; run "kg build" first.')
+    .addOption(dbOption())
+    .action(async (rootArg: string | undefined, o: { db?: string }) => {
+      const root = resolve(io.cwd, rootArg ?? '.');
+      const db = dbFor({ root: rootArg ?? '.', db: o.db });
+      if (!(await stat(db).then((s) => s.isFile(), () => false))) throw new CliError(`No graph found at ${safePrint(db)}. Run "kg build" first.`);
+      const { serveMcp } = await import('./mcp.js');
+      await serveMcp({ root, db });
     });
 
   try {

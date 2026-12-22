@@ -180,6 +180,14 @@ describe('kg analyze', () => {
     expect((await kg('search', 'a', '--root', 'demo', '--limit', '101')).err).toContain('limit');
   });
 
+  it('mcp refuses to start without a graph and creates nothing', async () => {
+    await mkdir(join(base, 'plain'));
+    const r = await kg('mcp', 'plain');
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('kg build');
+    await expect(readdir(join(base, 'plain', '.kg'))).rejects.toThrow();
+  });
+
   it('does not create a database when none exists', async () => {
     const r = await kg('analyze', 'hubs', '--root', 'nowhere');
     expect(r.code).toBe(1);
