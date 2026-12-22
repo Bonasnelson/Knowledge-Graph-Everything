@@ -28,6 +28,29 @@ describe('worker messages', () => {
     close();
   });
 
+  it('answers the group, unused and path questions across the port', async () => {
+    const { backend, close } = pair();
+    const code = (path: string, text: string) => ({ path, size: text.length, blob: new Blob([text]) });
+    await backend.load({
+      files: [
+        code('a.ts', "import { b } from './b';\nexport const a = () => b();\n"),
+        code('b.ts', "import { c } from './c';\nexport const b = () => c();\nexport const unusedB = 1;\n"),
+        code('c.ts', 'export const c = () => 1;\n'),
+      ],
+      project: 'code',
+    });
+    const groups = await backend.groups();
+    expect(Array.isArray(groups.groups)).toBe(true);
+    expect(typeof groups.assign).toBe('object');
+    expect((await backend.unused()).symbols.map((s) => s.name)).toContain('unusedB');
+    const from = (await backend.search('a.ts'))[0]!.id;
+    const to = (await backend.search('c.ts'))[0]!.id;
+    const path = await backend.path(from, to);
+    expect(path.found && path.steps.map((s) => s.toName)).toEqual(['b.ts', 'c.ts']);
+    await expect(backend.path(from, from)).rejects.toThrow(/two different/);
+    close();
+  });
+
   it('hands over export bytes as a zip', async () => {
     const { backend, close } = pair();
     await backend.load({ files, project: 'Study' });

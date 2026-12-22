@@ -203,7 +203,7 @@ export class Service implements Backend {
     for (const id of [from, to]) if (!this.byId.has(id)) throw new Error('That item is not in the graph.');
     let found;
     try {
-      found = shortestPath(this.graph, from, to);
+      found = shortestPath(this.graph, from, to, { includeTypes: true });
     } catch (e) {
       if (e instanceof AnalysisError) throw new Error(e.message.startsWith('from and to') ? 'Pick two different files.' : e.message);
       throw e;

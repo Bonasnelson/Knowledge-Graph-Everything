@@ -154,6 +154,9 @@ export interface Backend {
   hubs(): Promise<HubRow[]>;
   cycles(): Promise<CycleRow[]>;
   impact(id: string): Promise<ImpactRow[]>;
+  groups(): Promise<GroupsResult>;
+  unused(): Promise<UnusedResult>;
+  path(from: string, to: string): Promise<PathResult>;
   exportZip(format: string): Promise<ExportFile>;
 }
 

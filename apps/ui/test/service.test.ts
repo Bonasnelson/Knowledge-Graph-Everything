@@ -134,6 +134,16 @@ const loadCode = async (s: Service) => {
 const idOf = async (s: Service, name: string) => (await s.search(name))[0]!.id;
 
 describe('Service: groups, unused code and paths', () => {
+  it('counts a type-only import as a link when asking how two files connect', async () => {
+    const s = service();
+    await s.load({
+      files: [picked('t/a.ts', "import type { B } from './b';\nexport type A = B;\n"), picked('t/b.ts', 'export type B = string;\n')],
+      project: 'types',
+    });
+    const r = await s.path(await idOf(s, 'a.ts'), await idOf(s, 'b.ts'));
+    expect(r.found).toBe(true);
+  });
+
   it('finds groups of files that depend on each other and says which group every item is in', async () => {
     const s = await loadCode(service());
     const g = await s.groups();
