@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCli } from '../src/cli.js';
@@ -97,5 +97,83 @@ describe('kg changed', () => {
     const r = await kg('changed', '--since=--output=x', '--root', root);
     expect(r.code).toBe(1);
     expect(r.err).toMatch(/does not look like a git ref/);
+  });
+});
+
+describe('kg diff', () => {
+  let dir: string;
+  const w = async (rel: string, content: string) => {
+    await mkdir(join(dir, rel, '..'), { recursive: true });
+    await writeFile(join(dir, rel), content);
+  };
+  beforeAll(async () => {
+    dir = join(base, 'diffdemo');
+    await mkdir(dir);
+    await w('package.json', JSON.stringify({ name: 'diffdemo' }));
+    await w('kg.config.json', JSON.stringify({ layers: [{ name: 'core', paths: ['src/core/**'], allow: [] }, { name: 'ui', paths: ['src/ui/**'], allow: ['core'] }] }));
+    await w('src/core/model.ts', 'export const model = 1;\n');
+    await w('src/ui/page.ts', "import { model } from '../core/model';\nexport const page = model;\n");
+    expect((await kg('build', dir)).code).toBe(0);
+    await copyFile(join(dir, '.kg', 'graph.db'), join(base, 'base.db'));
+    // the change: core now imports ui (a layer violation) and ui imports core back (a cycle)
+    await w('src/core/model.ts', "import { page } from '../ui/page';\nexport const model = page;\n");
+    expect((await kg('build', dir)).code).toBe(0);
+  });
+
+  it('lists what the change added, in text', async () => {
+    const r = await kg('diff', 'base.db', '--root', dir);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('Cycles: +1 -0');
+    expect(r.out).toContain('Layer violations: +1 -0');
+    expect(r.out).toContain('file:src/core/model.ts -> file:src/ui/page.ts');
+  });
+
+  it('exits 2 for a new cycle or layer violation only when asked to', async () => {
+    expect((await kg('diff', 'base.db', '--root', dir, '--fail-on', 'cycles')).code).toBe(2);
+    expect((await kg('diff', 'base.db', '--root', dir, '--fail-on', 'layers,cycles')).code).toBe(2);
+    expect((await kg('diff', 'base.db', '--root', dir, '--fail-on', 'layers')).code).toBe(2);
+  });
+
+  it('exits 0 when comparing a graph with itself, even with the gate on', async () => {
+    const r = await kg('diff', 'base.db', 'base.db', '--root', dir, '--fail-on', 'cycles,layers');
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('Cycles: +0 -0');
+  });
+
+  it('writes a pull-request comment with --markdown', async () => {
+    const r = await kg('diff', 'base.db', '--root', dir, '--markdown');
+    expect(r.out).toContain('## Knowledge graph changes');
+    expect(r.out).toContain('### New cycles (1)');
+    expect(r.out).toContain('### New layer violations (1)');
+  });
+
+  it('gates on each finding separately: a violation without a cycle trips layers only', async () => {
+    const d = join(base, 'gatedemo');
+    const put2 = async (rel: string, content: string) => {
+      await mkdir(join(d, rel, '..'), { recursive: true });
+      await writeFile(join(d, rel), content);
+    };
+    await mkdir(d);
+    await put2('package.json', JSON.stringify({ name: 'gatedemo' }));
+    await put2('kg.config.json', JSON.stringify({ layers: [{ name: 'core', paths: ['src/core/**'], allow: [] }, { name: 'ui', paths: ['src/ui/**'], allow: ['core'] }] }));
+    await put2('src/core/model.ts', 'export const model = 1;\n');
+    await put2('src/ui/page.ts', 'export const page = 1;\n');
+    await kg('build', d);
+    await copyFile(join(d, '.kg', 'graph.db'), join(base, 'gate-base.db'));
+    await put2('src/core/model.ts', "import { page } from '../ui/page';\nexport const model = page;\n"); // core -> ui, no way back
+    await kg('build', d);
+    expect((await kg('diff', 'gate-base.db', '--root', d, '--fail-on', 'layers')).code).toBe(2);
+    expect((await kg('diff', 'gate-base.db', '--root', d, '--fail-on', 'cycles')).code).toBe(0);
+  });
+
+  it('refuses a gate it cannot evaluate, and a missing graph', async () => {
+    const bad = await kg('diff', 'base.db', '--root', dir, '--fail-on', 'speed');
+    expect(bad.code).toBe(1);
+    expect(bad.err).toMatch(/--fail-on takes cycles and\/or layers/);
+    const noLayers = await kg('diff', 'base.db', 'base.db', '--root', root, '--fail-on', 'layers');
+    expect(noLayers.err).toMatch(/needs "layers" in kg\.config\.json/);
+    const missing = await kg('diff', 'nope.db', '--root', dir);
+    expect(missing.code).toBe(1);
+    expect(missing.err).toMatch(/No graph found at/);
   });
 });

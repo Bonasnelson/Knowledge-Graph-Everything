@@ -1,8 +1,10 @@
 // Questions about change: how two things are connected, what a change reaches, what differs between two graphs,
 // and what looks unused. Pure functions over a Graph; the CLI and the MCP server add the I/O.
-import { AnalysisError, impact } from './analysis.js';
+import { AnalysisError, cycles, impact, type Cycle } from './analysis.js';
 import type { Graph } from './contracts.js';
-import { RUNTIME_TYPES, type Entity, type RelType, type Relationship } from './schema.js';
+import { checkLayers, type LayerRule, type LayerViolation } from './layers.js';
+import { safePrint } from './redact.js';
+import { RUNTIME_TYPES, type Entity, type EntityKind, type RelType, type Relationship } from './schema.js';
 
 const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -176,4 +178,137 @@ export function affectedByChange(graph: Graph, paths: readonly string[], opts: C
     ...affectedList.filter((a) => isTest(a.id)).map((a): TestToRun => ({ id: a.id, reason: 'affected' })),
   ].sort((a, b) => cmp(a.id, b.id));
   return { changed: [...changed.keys()].sort(cmp), unknown: [...unknown].sort(cmp), affected: affectedList, tests };
+}
+
+// ---- diff ------------------------------------------------------------------------------------
+
+export interface EntityChange {
+  id: string;
+  kind: EntityKind;
+}
+
+export interface RelationshipChange {
+  from: string;
+  to: string;
+  type: RelType;
+  confidence: number;
+  sourceFile?: string;
+  line?: number;
+  evidence?: string;
+}
+
+export interface Delta<T> {
+  added: T[];
+  removed: T[];
+}
+
+export interface GraphDiff {
+  entities: Delta<EntityChange>;
+  /** Dependency-like edges only; structural `contains` edges follow from the entities. */
+  relationships: Delta<RelationshipChange>;
+  /** A cycle counts as new when no cycle in the base has exactly the same files. */
+  cycles: Delta<Cycle>;
+  /** Present only when layer rules were given. */
+  layerViolations?: Delta<LayerViolation>;
+}
+
+export interface DiffOptions {
+  layers?: readonly LayerRule[];
+}
+
+/** Relationship ids are not stable between builds, so an edge is identified by what it connects. */
+const edgeKey = (from: string, type: string, to: string): string => `${from}\0${type}\0${to}`;
+
+function delta<T>(base: readonly T[], head: readonly T[], key: (t: T) => string, order: (a: T, b: T) => number): Delta<T> {
+  const inBase = new Set(base.map(key));
+  const inHead = new Set(head.map(key));
+  return {
+    added: head.filter((t) => !inBase.has(key(t))).sort(order),
+    removed: base.filter((t) => !inHead.has(key(t))).sort(order),
+  };
+}
+
+function edges(graph: Graph): RelationshipChange[] {
+  const seen = new Set<string>();
+  const out: RelationshipChange[] = [];
+  for (const r of graph.relationships) {
+    if (r.relationship_type === 'contains') continue;
+    const k = edgeKey(r.source_entity_id, r.relationship_type, r.target_entity_id);
+    if (seen.has(k)) continue; // two lines importing the same file are one dependency
+    seen.add(k);
+    const c: RelationshipChange = { from: r.source_entity_id, to: r.target_entity_id, type: r.relationship_type, confidence: r.confidence };
+    if (r.source_file !== undefined) c.sourceFile = r.source_file;
+    if (r.line_number !== undefined) c.line = r.line_number;
+    if (r.evidence !== undefined) c.evidence = r.evidence;
+    out.push(c);
+  }
+  return out;
+}
+
+/** What differs between two graphs of the same project: entities, dependencies, cycles and, with rules, layer violations. */
+export function diffGraphs(base: Graph, head: Graph, opts: DiffOptions = {}): GraphDiff {
+  const entityOrder = (a: EntityChange, b: EntityChange) => cmp(a.id, b.id);
+  const edgeOrder = (a: RelationshipChange, b: RelationshipChange) => cmp(a.from, b.from) || cmp(a.type, b.type) || cmp(a.to, b.to);
+  const cycleKey = (c: Cycle) => c.nodes.join('\0');
+  const violationKey = (v: LayerViolation) => edgeKey(v.from, v.type, v.to);
+  const diff: GraphDiff = {
+    entities: delta(base.entities.map((e) => ({ id: e.id, kind: e.kind })), head.entities.map((e) => ({ id: e.id, kind: e.kind })), (e) => e.id, entityOrder),
+    relationships: delta(edges(base), edges(head), (r) => edgeKey(r.from, r.type, r.to), edgeOrder),
+    cycles: delta(cycles(base), cycles(head), cycleKey, (a, b) => cmp(cycleKey(a), cycleKey(b))),
+  };
+  if (opts.layers !== undefined) {
+    diff.layerViolations = delta(checkLayers(base, opts.layers), checkLayers(head, opts.layers), violationKey, (a, b) => cmp(violationKey(a), violationKey(b)));
+  }
+  return diff;
+}
+
+// ---- markdown --------------------------------------------------------------------------------
+
+/** Names come from the repository's own files, so they go in code spans and cannot add links, images or HTML. */
+const code = (text: string): string => `\`${safePrint(text).replace(/\s+/g, ' ').replace(/`/g, "'")}\``;
+
+export interface MarkdownOptions {
+  /** Most items listed in each section; the rest are counted. */
+  limit?: number;
+}
+
+/** A pull-request comment: the counts, then each kind of change, most important first. */
+export function formatDiffMarkdown(diff: GraphDiff, opts: MarkdownOptions = {}): string {
+  const limit = opts.limit ?? 30;
+  const lines: string[] = ['## Knowledge graph changes', ''];
+
+  const section = <T>(title: string, items: readonly T[], show: (t: T) => string) => {
+    if (items.length === 0) return;
+    lines.push(`### ${title} (${items.length})`, '');
+    for (const t of items.slice(0, limit)) lines.push(`- ${show(t)}`);
+    if (items.length > limit) lines.push(`- ...and ${items.length - limit} more`);
+    lines.push('');
+  };
+  const where = (r: { type: string; sourceFile?: string; line?: number }) => `${r.type}${r.sourceFile === undefined ? '' : `, ${safePrint(r.sourceFile)}${r.line === undefined ? '' : `:${r.line}`}`}`;
+  const edge = (r: RelationshipChange) => `${code(r.from)} → ${code(r.to)} (${where(r)})`;
+  const cyclePath = (c: Cycle) => c.path.map(code).join(' → ');
+  const violation = (v: LayerViolation) => `${code(v.fromLayer)} → ${code(v.toLayer)}: ${code(v.from)} → ${code(v.to)} (${where(v)})`;
+  const entity = (e: EntityChange) => code(e.id);
+
+  const rows: [string, number, number][] = [
+    ['Entities', diff.entities.added.length, diff.entities.removed.length],
+    ['Dependencies', diff.relationships.added.length, diff.relationships.removed.length],
+    ['Cycles', diff.cycles.added.length, diff.cycles.removed.length],
+  ];
+  if (diff.layerViolations) rows.push(['Layer violations', diff.layerViolations.added.length, diff.layerViolations.removed.length]);
+  if (rows.every(([, a, r]) => a === 0 && r === 0)) {
+    lines.push('No structural change.', '');
+    return lines.join('\n');
+  }
+  lines.push('| | Added | Removed |', '| --- | ---: | ---: |', ...rows.map(([name, a, r]) => `| ${name} | ${a} | ${r} |`), '');
+
+  section('New cycles', diff.cycles.added, cyclePath);
+  if (diff.layerViolations) section('New layer violations', diff.layerViolations.added, violation);
+  section('Added dependencies', diff.relationships.added, edge);
+  section('Removed dependencies', diff.relationships.removed, edge);
+  section('Added entities', diff.entities.added, entity);
+  section('Removed entities', diff.entities.removed, entity);
+  section('Cycles removed', diff.cycles.removed, cyclePath);
+  if (diff.layerViolations) section('Layer violations removed', diff.layerViolations.removed, violation);
+  return lines.join('\n');
 }

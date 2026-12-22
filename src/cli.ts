@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Command, CommanderError, Option } from 'commander';
 import { AnalysisError, cycles, hubs, impact, type CycleScope } from './analysis.js';
-import { affectedByChange, shortestPath } from './change.js';
+import { affectedByChange, diffGraphs, formatDiffMarkdown, shortestPath, type GraphDiff } from './change.js';
 import { changedSince, GitError } from './git.js';
 import { pastedTextFile } from './core/documents/index.js';
 import { LlmError, type LlmClient } from './core/llm/client.js';
@@ -86,7 +86,10 @@ export async function runCli(argv: string[], io: Io): Promise<number> {
   const dbFor = (o: { root: string; db?: string }) => (o.db ? resolve(io.cwd, o.db) : join(resolve(io.cwd, o.root), '.kg', 'graph.db'));
 
   async function withGraph<T>(o: { root: string; db?: string }, fn: (graph: Graph, store: KgStore) => Promise<T>): Promise<T> {
-    const path = dbFor(o);
+    return withGraphAt(dbFor(o), fn);
+  }
+
+  async function withGraphAt<T>(path: string, fn: (graph: Graph, store: KgStore) => Promise<T>): Promise<T> {
     // openStore creates missing folders and files, so look first: a read command must not create a database.
     const exists = await stat(path).then((s) => s.isFile(), () => false);
     if (!exists) throw new CliError(`No graph found at ${safePrint(path)}. Run "kg build" first.`);
@@ -198,6 +201,27 @@ export async function runCli(argv: string[], io: Io): Promise<number> {
         return out.join('\n');
       };
       emit(report, text, !!o.json);
+    });
+
+  program
+    .command('diff <base> [head]')
+    .description('Compare two graphs of one project: new and removed dependencies, new cycles and layer violations. <base> and [head] are graph database files; head defaults to this project\'s graph.')
+    .addOption(rootOption()).addOption(dbOption()).addOption(jsonOption())
+    .option('--markdown', 'a pull-request comment')
+    .option('--limit <n>', 'most items listed per section', positiveInt('--limit'), 30)
+    .option('--fail-on <what>', 'exit 2 when the change adds any of: cycles, layers (comma-separated)')
+    .action(async (baseArg: string, headArg: string | undefined, o: { root: string; db?: string; json?: boolean; markdown?: boolean; limit: number; failOn?: string }) => {
+      const failOn = new Set((o.failOn ?? '').split(',').map((w) => w.trim()).filter((w) => w !== ''));
+      for (const w of failOn) if (w !== 'cycles' && w !== 'layers') throw new CliError(`--fail-on takes cycles and/or layers, not "${safePrint(w)}".`);
+      const rules = parseLayers((await loadConfigFile(resolve(io.cwd, o.root))).layers);
+      if (failOn.has('layers') && rules.length === 0) throw new CliError('--fail-on layers needs "layers" in kg.config.json.');
+      const read = (path: string) => withGraphAt(path, async (g) => g);
+      const base = await read(resolve(io.cwd, baseArg));
+      const head = await read(headArg === undefined ? dbFor(o) : resolve(io.cwd, headArg));
+      const diff = diffGraphs(base, head, rules.length > 0 ? { layers: rules } : {});
+      if (o.markdown) line(formatDiffMarkdown(diff, { limit: o.limit }));
+      else emit(diff, () => formatDiffText(diff, o.limit), !!o.json);
+      if ((failOn.has('cycles') && diff.cycles.added.length > 0) || (failOn.has('layers') && (diff.layerViolations?.added.length ?? 0) > 0)) code = EXIT_FINDINGS;
     });
 
   const analyze = program.command('analyze').description('Questions about the stored graph.');
@@ -355,6 +379,26 @@ export async function runCli(argv: string[], io: Io): Promise<number> {
     io.err(`error: ${describe(err)}\n`);
     return 1;
   }
+}
+
+function formatDiffText(d: GraphDiff, limit: number): string {
+  const out = [
+    `Entities: +${d.entities.added.length} -${d.entities.removed.length}`,
+    `Dependencies: +${d.relationships.added.length} -${d.relationships.removed.length}`,
+    `Cycles: +${d.cycles.added.length} -${d.cycles.removed.length}`,
+  ];
+  if (d.layerViolations) out.push(`Layer violations: +${d.layerViolations.added.length} -${d.layerViolations.removed.length}`);
+  const list = (title: string, rows: string[]) => {
+    if (rows.length === 0) return;
+    out.push('', `${title} (${rows.length})`, ...rows.slice(0, limit).map((r) => `  ${safePrint(r)}`));
+    if (rows.length > limit) out.push(`  ...and ${rows.length - limit} more`);
+  };
+  const edge = (r: GraphDiff['relationships']['added'][number]) => `${r.from} -> ${r.to}  (${r.type}${r.sourceFile === undefined ? '' : `, ${r.sourceFile}${r.line === undefined ? '' : `:${r.line}`}`})`;
+  list('New cycles', d.cycles.added.map((c) => c.path.join(' -> ')));
+  list('New layer violations', (d.layerViolations?.added ?? []).map((v) => `${v.fromLayer} -> ${v.toLayer}: ${v.from} -> ${v.to}  (${v.type})`));
+  list('Added dependencies', d.relationships.added.map(edge));
+  list('Removed dependencies', d.relationships.removed.map(edge));
+  return out.join('\n');
 }
 
 function describe(err: unknown): string {
