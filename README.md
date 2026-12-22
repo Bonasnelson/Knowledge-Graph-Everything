@@ -120,6 +120,7 @@ A validation step runs before storage and rejects structurally impossible edges 
 | --- | --- |
 | `kg build [root]` | Scan the project and rebuild the graph from scratch. |
 | `kg update [root]` | Re-read only files that changed. Same result as a full build. |
+| `kg watch [root]` | Update the graph now and again after every burst of file changes, until you press Ctrl+C. Changes under `.git`, `.kg` and `node_modules` are ignored, and a save that changes nothing in the graph prints nothing. `--debounce ms` (default 300), `--db`, `--documents`. |
 | `kg report` | Counts of what the graph holds, and the unresolved references with reasons. |
 | `kg analyze cycles` | Find import cycles between files. Exit code `2` when any exist. `--include-dynamic` also counts `import()` edges. |
 | `kg analyze layers` | Check architecture rules from `kg.config.json`. Exit code `2` on violations. |
@@ -213,7 +214,7 @@ An MCP client entry looks like this:
 { "command": "node", "args": ["/path/to/dist/cli.js", "mcp", "/path/to/project"] }
 ```
 
-The server is read-only: it never builds or writes. It offers twelve tools: `search`, `get_entity`, `neighbors`, `impact`, `cycles`, `hubs`, `layers`, `communities`, `report`, `path` (why one thing depends on another), `changed` (what editing some files reaches, and which tests) and `unused` (candidates to look at, not to delete). Names and paths in results are marked as data, not instructions, so a hostile file name cannot steer the agent. Run `kg build` first.
+The server is read-only: it never builds or writes. It offers twelve tools: `search`, `get_entity`, `neighbors`, `impact`, `cycles`, `hubs`, `layers`, `communities`, `report`, `path` (why one thing depends on another), `changed` (what editing some files reaches, and which tests) and `unused` (candidates to look at, not to delete). Names and paths in results are marked as data, not instructions, so a hostile file name cannot steer the agent. Run `kg build` first, and leave `kg watch` running in another terminal so the answers follow your edits.
 
 ## Search
 
