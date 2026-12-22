@@ -158,6 +158,126 @@ function extractImports(root: TsNode, fileId: string): RawRef[] {
   return out;
 }
 
+const MAX_LINES_KEPT = 20;
+/** `self.m` and `cls.m` inside a method, which the resolver reads as a member of the same class. */
+const SELF_CALL = /^(?:self|cls)\.\w+$/;
+
+/** Names a parameter list binds. Default values and annotations are left out: they are evaluated outside the body. */
+function parameterNames(params: TsNode | null, into: Set<string>): void {
+  if (!params) return;
+  for (const p of named(params)) {
+    if (p.type === 'identifier') into.add(p.text);
+    else if (p.type === 'default_parameter' || p.type === 'typed_default_parameter') {
+      const n = p.childForFieldName('name');
+      if (n) identifiers(n, into);
+    } else identifiers(p, into);
+  }
+}
+
+/** Every identifier under a binding target (`a`, `a, (b, *c)`, `x.y` over-approximates, which only hides calls). */
+function identifiers(node: TsNode, into: Set<string>): void {
+  const stack = [node];
+  while (stack.length > 0) {
+    const n = stack.pop()!;
+    if (n.type === 'identifier') into.add(n.text);
+    else if (n.type === 'type' || n.type === 'attribute' || n.type === 'subscript') continue; // annotations; `x.y = ...` binds no name
+    else stack.push(...named(n));
+  }
+}
+
+/** `a`, `a.b` or `a.b.c` as written, or undefined when the callee is anything else (a call result, a subscript). */
+function dottedName(n: TsNode | null): string | undefined {
+  const parts: string[] = [];
+  let cur = n;
+  while (cur && cur.type === 'attribute') {
+    const attr = cur.childForFieldName('attribute');
+    if (!attr) return undefined;
+    parts.push(attr.text);
+    cur = cur.childForFieldName('object');
+  }
+  if (!cur || cur.type !== 'identifier') return undefined;
+  parts.push(cur.text);
+  return parts.reverse().join('.');
+}
+
+/**
+ * Calls inside one function body whose callee is a name or a dotted name. Resolution happens later, against the
+ * file's own names and imports; anything that is not found there is dropped, never invented. A name the body
+ * rebinds anywhere (parameter, assignment, loop, `with`, `except`, import, inner definition) is skipped for the
+ * whole body, which can only lose a call, never add a wrong one.
+ */
+function extractCalls(def: TsNode, sourceId: string, isMethod: boolean, lines: readonly string[]): RawRef[] {
+  const body = def.childForFieldName('body');
+  if (!body) return [];
+  const shadows = new Set<string>();
+  parameterNames(def.childForFieldName('parameters'), shadows);
+  const found: { target: string; line: number }[] = [];
+  const stack: TsNode[] = [body];
+  while (stack.length > 0) {
+    const n = stack.pop()!;
+    switch (n.type) {
+      case 'assignment':
+      case 'augmented_assignment':
+      case 'for_statement':
+      case 'for_in_clause': {
+        const left = n.childForFieldName('left');
+        if (left) identifiers(left, shadows);
+        break;
+      }
+      case 'named_expression': {
+        const nm = n.childForFieldName('name');
+        if (nm) identifiers(nm, shadows);
+        break;
+      }
+      case 'as_pattern': {
+        const alias = n.childForFieldName('alias') ?? named(n).at(-1);
+        if (alias && alias !== named(n)[0]) identifiers(alias, shadows);
+        break;
+      }
+      case 'import_statement':
+      case 'import_from_statement':
+        identifiers(n, shadows);
+        break;
+      case 'function_definition':
+      case 'class_definition': {
+        const nm = n.childForFieldName('name');
+        if (nm) shadows.add(nm.text);
+        if (n.type === 'function_definition') parameterNames(n.childForFieldName('parameters'), shadows);
+        break;
+      }
+      case 'lambda':
+        parameterNames(n.childForFieldName('parameters'), shadows);
+        break;
+      case 'call': {
+        const target = dottedName(n.childForFieldName('function'));
+        if (target !== undefined) found.push({ target: isMethod && SELF_CALL.test(target) ? `this.${target.slice(target.indexOf('.') + 1)}` : target, line: row(n) });
+        break;
+      }
+    }
+    stack.push(...named(n));
+  }
+  const merged = new Map<string, number[]>();
+  for (const f of found) {
+    if (shadows.has(f.target.split('.')[0]!)) continue;
+    const l = merged.get(f.target) ?? [];
+    l.push(f.line);
+    merged.set(f.target, l);
+  }
+  const out: RawRef[] = [];
+  for (const [target, ls] of merged) {
+    const sorted = [...new Set(ls)].sort((a, b) => a - b);
+    out.push({
+      type: 'calls',
+      sourceId,
+      targetText: target,
+      line: sorted[0],
+      evidence: evidenceSnippet((lines[sorted[0]! - 1] ?? '').trim()),
+      metadata: { lines: sorted.slice(0, MAX_LINES_KEPT) },
+    });
+  }
+  return out;
+}
+
 interface Pending {
   entity: Entity;
 }
@@ -165,6 +285,7 @@ interface Pending {
 /** Entities declared at module level or in class bodies, plus `extends` refs. Function bodies are never entered. */
 function extractEntities(file: ScanFile, root: TsNode, fileEntity: Entity): { entities: Entity[]; refs: RawRef[] } {
   const fileId = fileEntity.id;
+  const lines = file.content.split('\n');
   const refs: RawRef[] = [];
   const order: Pending[] = [];
   const seen = new Map<string, Entity[]>(); // kind|qualified -> entities declared so far
@@ -219,7 +340,8 @@ function extractEntities(file: ScanFile, root: TsNode, fileEntity: Entity): { en
       }
       const nameOf = def.childForFieldName('name')?.text;
       if (def.type === 'function_definition' && nameOf) {
-        declare(w.inClass ? 'method' : 'function', q(nameOf), stmt, w.parentId, topLevel, decorators, firstLine(def));
+        const id = declare(w.inClass ? 'method' : 'function', q(nameOf), stmt, w.parentId, topLevel, decorators, firstLine(def));
+        refs.push(...extractCalls(def, id, w.inClass, lines));
       } else if (def.type === 'class_definition' && nameOf) {
         const id = declare('class', q(nameOf), stmt, w.parentId, topLevel, decorators, firstLine(def));
         const supers = def.childForFieldName('superclasses');

@@ -11,7 +11,6 @@ import { CONFIDENCE, REL_WEIGHTS, type Entity, type RelType, type Relationship, 
 /** Resolution never touches the disk: files live under this virtual root. */
 const ROOT = '/kg-root';
 const MAX_LINES_KEPT = 20;
-const MAX_REEXPORT_DEPTH = 16;
 
 // ---------------------------------------------------------------------------------------------
 // Resolver configuration: the few facts about package.json and tsconfig that module resolution needs.
@@ -447,17 +446,19 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
 
   // ---- export tables: what a file lets importers ask for, following re-exports -----------------
   const exportMemo = new Map<string, Map<string, string>>();
-  const inProgress = new Set<string>();
-  let tripped = 0;
-  function exportsOf(path: string): Map<string, string> {
-    const memo = exportMemo.get(path);
-    if (memo) return memo;
-    if (inProgress.has(path) || inProgress.size >= MAX_REEXPORT_DEPTH) {
-      tripped++;
-      return new Map();
-    }
-    inProgress.add(path);
-    const before = tripped;
+  const NO_NAMES = new Map<string, string>();
+
+  /** Files whose tables this file's table is built from. */
+  function exportSources(path: string): string[] {
+    const out: string[] = [];
+    if (isPython(path)) for (const b of importBindings.get(path)?.values() ?? []) if (b.kind === 'internal') out.push(b.path);
+    for (const { target } of exportFromRefs.get(path) ?? []) out.push(target);
+    return out;
+  }
+
+  /** One file's table, built from the tables the files it depends on had at the previous pass. */
+  function exportTable(path: string, tables: ReadonlyMap<string, Map<string, string>>): Map<string, string> {
+    const of = (p: string): Map<string, string> => tables.get(p) ?? exportMemo.get(p) ?? NO_NAMES;
     const out = new Map<string, string>();
     for (const e of topLevel.get(path)?.values() ?? []) {
       for (const n of (e.metadata.exportNames as string[] | undefined) ?? []) if (!out.has(n)) out.set(n, e.id);
@@ -466,7 +467,7 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
       // A Python module's namespace includes what it imported, so `from pkg import Name` works through an __init__ re-export.
       for (const [local, b] of importBindings.get(path) ?? []) {
         if (out.has(local) || b.kind !== 'internal') continue;
-        const id = b.imported === '*' ? entityId('file', b.path) : exportsOf(b.path).get(b.imported);
+        const id = b.imported === '*' ? entityId('file', b.path) : of(b.path).get(b.imported);
         if (id) out.set(local, id);
       }
     }
@@ -477,18 +478,51 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
         if (out.has(b.local)) continue;
         if (b.imported === '*') out.set(b.local, entityId('file', target));
         else {
-          const id = exportsOf(target).get(b.imported);
+          const id = of(target).get(b.imported);
           if (id) out.set(b.local, id);
         }
       }
       if (bindings.length === 0 && ((ref.metadata.specifiers as string[] | undefined) ?? []).includes('*')) stars.push(target);
     }
     for (const target of stars) {
-      for (const [name, id] of exportsOf(target)) if (name !== 'default' && !out.has(name)) out.set(name, id);
+      for (const [name, id] of of(target)) if (name !== 'default' && !out.has(name)) out.set(name, id);
     }
-    inProgress.delete(path);
-    if (tripped === before) exportMemo.set(path, out);
     return out;
+  }
+
+  const sameTable = (a: Map<string, string>, b: Map<string, string>): boolean => {
+    if (a.size !== b.size) return false;
+    for (const [k, v] of a) if (b.get(k) !== v) return false;
+    return true;
+  };
+
+  /**
+   * Files can re-export from each other in a cycle, so a table is found by repeating the whole group until no
+   * table changes, instead of walking the cycle path by path (which takes factorial time). Every file the
+   * group reaches is settled together, so the answer does not depend on which file asked first.
+   */
+  function exportsOf(path: string): Map<string, string> {
+    const memo = exportMemo.get(path);
+    if (memo) return memo;
+    const group = new Set<string>([path]);
+    const queue = [path];
+    while (queue.length > 0) {
+      for (const next of exportSources(queue.pop()!)) {
+        if (group.has(next) || exportMemo.has(next)) continue;
+        group.add(next);
+        queue.push(next);
+      }
+    }
+    const order = [...group].sort(cmp);
+    let tables = new Map<string, Map<string, string>>(order.map((p) => [p, NO_NAMES]));
+    for (let pass = 0; pass < order.length + 2; pass++) {
+      const next = new Map<string, Map<string, string>>(order.map((p) => [p, exportTable(p, tables)]));
+      const settled = order.every((p) => sameTable(tables.get(p)!, next.get(p)!));
+      tables = next;
+      if (settled) break;
+    }
+    for (const [p, t] of tables) exportMemo.set(p, t);
+    return exportMemo.get(path)!;
   }
 
   /** Follow `.a.b` members from an entity, entering a file entity through its export table. */

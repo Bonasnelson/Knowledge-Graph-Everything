@@ -179,6 +179,69 @@ describe('python graph', () => {
   });
 });
 
+describe('python calls', () => {
+  const files = {
+    'app/__init__.py': '',
+    'app/util.py': 'def slug(x): return x\ndef other(): ...\n',
+    'app/svc.py': [
+      'import os',
+      'import json as j',
+      'from . import util',
+      'from .util import slug as s, other',
+      'def local(): ...',
+      'class Svc:',
+      '    def run(self):',
+      '        s("a")', // alias of a function in another file
+      '        util.other()', // module import, then member
+      '        self.step()', // a sibling method
+      '        local()', // function in the same file
+      '        os.getcwd()', // external module: dropped
+      '        print("x")', // builtin: dropped
+      '        missing()', // unknown: dropped
+      '        j.dumps({})', // alias of an external module: dropped
+      '    def step(self):',
+      '        other()', // from-import in the other file
+      '        local()',
+      'def shadowed(local):',
+      '    local()', // a parameter, not the function above
+    ].join('\n'),
+  };
+
+  it('links each call to the function or method it reaches, and to nothing else', () => {
+    const g = build(files);
+    expect(edges(g, 'calls')).toEqual([
+      'method:app/svc.py#Svc.run -> function:app/svc.py#local',
+      'method:app/svc.py#Svc.run -> function:app/util.py#other',
+      'method:app/svc.py#Svc.run -> function:app/util.py#slug',
+      'method:app/svc.py#Svc.run -> method:app/svc.py#Svc.step',
+      'method:app/svc.py#Svc.step -> function:app/svc.py#local',
+      'method:app/svc.py#Svc.step -> function:app/util.py#other',
+    ]);
+  });
+
+  it('resolves a call through modules that import each other in every direction, without re-walking the cycle', () => {
+    // Twelve modules each import a name from all the others. Walking every path would take about 12! steps.
+    const n = 12;
+    const files: Record<string, string> = { 'pkg/__init__.py': '' };
+    for (let i = 0; i < n; i++) {
+      const imports = Array.from({ length: n }, (_, j) => j)
+        .filter((j) => j !== i)
+        .map((j) => `from .m${j} import f${j}`);
+      files[`pkg/m${i}.py`] = [...imports, `def f${i}(): ...`, i === 0 ? 'def run():\n    f7()' : ''].join('\n');
+    }
+    const g = build(files);
+    expect(edges(g, 'calls')).toEqual(['function:pkg/m0.py#run -> function:pkg/m7.py#f7']);
+  }, 10_000);
+
+  it('keeps the heuristic confidence and the call lines on the edge, and reports no unresolved call', () => {
+    const g = build(files);
+    const e = g.relationships.find((r) => r.relationship_type === 'calls' && r.target_entity_id === 'function:app/util.py#slug')!;
+    expect(e.confidence).toBe(0.6);
+    expect(e.weight).toBe(0.7);
+    expect(g.unresolved.filter((u) => u.relationship_type === 'calls')).toEqual([]);
+  });
+});
+
 describe('python package imports', () => {
   it('makes no cycle of a child that imports its sibling submodule from the package', () => {
     const g = build({

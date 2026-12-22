@@ -266,6 +266,90 @@ describe('python extractor', () => {
     });
   });
 
+  describe('calls', () => {
+    const calls = (src: string) =>
+      extractPython(file('a.py', src))
+        .refs.filter((r) => r.type === 'calls')
+        .map((r) => [r.sourceId, r.targetText, r.line]);
+
+    it('records plain, dotted and self calls made inside a function or method, attributed to it', () => {
+      const src = [
+        'class C:', // 1
+        '    def step(self):', // 2
+        '        helper()', // 3
+        '        self.other()', // 4
+        '        mod.sub.go()', // 5
+        '    def other(self): pass', // 6
+        'def top():', // 7
+        '    self.nope()', // 8
+      ].join('\n');
+      expect(calls(src)).toEqual([
+        ['method:a.py#C.step', 'helper', 3],
+        ['method:a.py#C.step', 'this.other', 4],
+        ['method:a.py#C.step', 'mod.sub.go', 5],
+        ['function:a.py#top', 'self.nope', 8],
+      ]);
+    });
+
+    it('ignores calls outside any function, and callees that are a call result or a subscript', () => {
+      const src = ['helper()', 'class C:', '    x = make()', 'def f():', '    super().init()', '    items[0]()', '    a().b()'].join('\n');
+      // `super()` and `a()` are real calls and stay; the calls made on their results and on items[0] are not names.
+      expect(calls(src).map((c) => c[1])).toEqual(['super', 'a']);
+    });
+
+    it('does not record a name that a parameter, assignment, loop, with, except, import or inner def rebinds', () => {
+      const src = [
+        'def a(helper): helper()', // parameter
+        'def b(*helper): helper()', // splat parameter
+        'def c(helper=1): helper()', // default parameter
+        'def d():', // assignment
+        '    helper = pick()',
+        '    helper()',
+        'def e():', // loop target
+        '    for helper in xs: helper()',
+        'def f():', // with ... as
+        '    with open(p) as helper: helper()',
+        'def g():', // except ... as
+        '    try: pass',
+        '    except E as helper: helper()',
+        'def h():', // function-level import
+        '    from m import helper',
+        '    helper()',
+        'def i():', // inner def
+        '    def helper(): pass',
+        '    helper()',
+        'def j(): return [helper() for helper in xs]', // comprehension variable
+        'def k(): return (lambda helper: helper())', // lambda parameter
+        'def m():',
+        '    if (helper := get()): helper()', // walrus
+      ].join('\n');
+      // Only the calls that produce the rebinding values (pick, open, get) survive; none of them is `helper`.
+      expect(calls(src).map((c) => c[1])).toEqual(['pick', 'open', 'get']);
+    });
+
+    it('leaves default-value calls out and attributes a nested function call to the enclosing function', () => {
+      const src = ['def f(x=seed()):', '    def inner():', '        work()', '    inner()'].join('\n');
+      expect(calls(src)).toEqual([
+        ['function:a.py#f', 'work', 3],
+      ]);
+    });
+
+    it('merges repeated calls to one target into one ref with the first line and all lines', () => {
+      const src = ['def f():', '    go()', '    x = 1', '    go()'].join('\n');
+      const out = extractPython(file('a.py', src)).refs.filter((r) => r.type === 'calls');
+      expect(out).toHaveLength(1);
+      expect(out[0]).toMatchObject({ targetText: 'go', line: 2, metadata: { lines: [2, 4] } });
+      expect(out[0]!.evidence).toBe('go()');
+    });
+
+    it('lets the body of an overloaded or property-merged definition keep all its calls on one entity', () => {
+      const src = ['@property', 'def v(self): return one()', '@v.setter', 'def v(self, x): two()'].join('\n');
+      const refs = calls(src);
+      expect(refs.map((r) => r[1])).toEqual(['one', 'two']);
+      expect(new Set(refs.map((r) => r[0])).size).toBe(1);
+    });
+  });
+
   describe('wiring', () => {
     it('extractFile dispatches python files to this extractor', () => {
       const out = extractFile(file('a.py', 'import os\n'));
