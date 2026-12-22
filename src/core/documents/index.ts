@@ -1,3 +1,5 @@
+import type { ScanFile } from '../../scan.js';
+import { sha256HexBytes } from '../sha256.js';
 import { docxToText } from './docx.js';
 import { DocumentError } from './errors.js';
 import { DEFAULT_PDF_LIMITS, pdfToText, type PdfJs, type PdfLimits } from './pdf.js';
@@ -54,4 +56,26 @@ export async function readDocument(kind: DocumentKind, bytes: Uint8Array, option
   }
   if (text.trim() === '') notes.push('no text found');
   return { text, notes };
+}
+
+/** Most characters of one document that go on to the extractors; a longer text is cut at a line end. */
+export const MAX_DOCUMENT_CHARS = 5_000_000;
+
+/**
+ * A document as a scanned file: its text as `content`, but `hash` and `size` of the original bytes, so a
+ * re-run on an unchanged file finds it unchanged. Throws a DocumentError when it cannot be read.
+ */
+export async function readDocumentFile(path: string, bytes: Uint8Array, options: ReadDocumentOptions = {}): Promise<ScanFile> {
+  const kind = documentKindOf(path);
+  if (kind === undefined) throw new DocumentError('unsupported', 'not a document file type');
+  const { text, notes } = await readDocument(kind, bytes, options);
+  let content = text;
+  if (content.length > MAX_DOCUMENT_CHARS) {
+    const cut = content.lastIndexOf('\n', MAX_DOCUMENT_CHARS - 1);
+    content = content.slice(0, cut > 0 ? cut + 1 : MAX_DOCUMENT_CHARS);
+    notes.push(`text cut at ${MAX_DOCUMENT_CHARS.toLocaleString('en-US')} characters`);
+  }
+  const file: ScanFile = { path, language: kind, content, size: bytes.length, hash: sha256HexBytes(bytes) };
+  if (notes.length > 0) file.notes = notes;
+  return file;
 }

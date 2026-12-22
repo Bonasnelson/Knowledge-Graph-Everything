@@ -5,6 +5,10 @@ import { join, parse, resolve, sep } from 'node:path';
 import picomatch from 'picomatch';
 import ignore, { type Ignore } from 'ignore';
 import { SECRET_DENY_GLOBS, type KgConfig } from './config.js';
+import { DocumentError } from './core/documents/errors.js';
+import { documentKindOf, readDocumentFile } from './core/documents/index.js';
+import type { PdfJs } from './core/documents/pdf.js';
+import { loadPdfJs } from './core/documents/pdf-node.js';
 
 export type SkipReason =
   | 'secret-deny-list'
@@ -14,7 +18,11 @@ export type SkipReason =
   | 'binary'
   | 'long-line'
   | 'unsupported'
-  | 'unreadable';
+  | 'unreadable'
+  // Documents only (`documents: true`):
+  | 'corrupt'
+  | 'encrypted'
+  | 'reader-missing';
 
 export interface ScanFile {
   path: string;
@@ -22,6 +30,8 @@ export interface ScanFile {
   size: number;
   language: string;
   content: string;
+  /** Things worth telling the user about a document, such as "no text found". Absent for code. */
+  notes?: string[];
 }
 export interface Skipped {
   path: string;
@@ -38,7 +48,23 @@ export interface ScanOptions {
   allowBroadRoot?: boolean;
   /** Called with the relative path just before a source file is opened. Lets tests prove what was never read. */
   onOpen?: (path: string) => void;
+  /** Also read `.txt`, `.pdf` and `.docx` files, as text. Off by default: they are skipped as unsupported. */
+  documents?: boolean;
+  /** The pdf.js runtime, or a function that loads it. Default: the optional `pdfjs-dist` package, loaded on first use. */
+  pdfjs?: PdfJs | (() => Promise<PdfJs>);
+  /** Largest document file read, in bytes. */
+  maxDocumentBytes?: number;
 }
+
+export const DEFAULT_MAX_DOCUMENT_BYTES = 25 * 1024 * 1024;
+
+const DOCUMENT_SKIP: Record<DocumentError['code'], SkipReason> = {
+  corrupt: 'corrupt',
+  encrypted: 'encrypted',
+  'too-large': 'too-large',
+  unsupported: 'unreadable',
+  unavailable: 'reader-missing',
+};
 
 const LANGUAGES: Record<string, string> = {
   ts: 'typescript', tsx: 'typescript', mts: 'typescript', cts: 'typescript',
@@ -125,18 +151,28 @@ export async function scan(config: KgConfig, opts: ScanOptions = {}): Promise<Sc
         skipped.push({ path: rel, reason: 'unreadable' });
         return;
       }
-      if (st.size > limits.maxFileBytes) {
+      const isDocument = opts.documents === true && documentKindOf(rel) !== undefined;
+      const maxBytes = isDocument ? (opts.maxDocumentBytes ?? DEFAULT_MAX_DOCUMENT_BYTES) : limits.maxFileBytes;
+      if (st.size > maxBytes) {
         skipped.push({ path: rel, reason: 'too-large' });
         return;
       }
       // Enforce the limit on the bytes actually read, not only on the stat size.
-      const buf = Buffer.alloc(limits.maxFileBytes + 1);
+      const buf = Buffer.alloc(isDocument ? Math.min(st.size, maxBytes) + 1 : maxBytes + 1);
       const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
-      if (bytesRead > limits.maxFileBytes) {
+      if (bytesRead > maxBytes) {
         skipped.push({ path: rel, reason: 'too-large' });
         return;
       }
       const bytes = buf.subarray(0, bytesRead);
+      if (isDocument) {
+        try {
+          files.push(await readDocumentFile(rel, bytes, { pdfjs: opts.pdfjs ?? loadPdfJs }));
+        } catch (err) {
+          skipped.push({ path: rel, reason: err instanceof DocumentError ? DOCUMENT_SKIP[err.code] : 'corrupt' });
+        }
+        return;
+      }
       if (bytes.subarray(0, SNIFF_BYTES).includes(0)) {
         skipped.push({ path: rel, reason: 'binary' });
         return;
@@ -200,7 +236,7 @@ export async function scan(config: KgConfig, opts: ScanOptions = {}): Promise<Sc
       }
       if (!e.isFile()) continue;
 
-      const language = languageOf(e.name);
+      const language = (opts.documents === true ? documentKindOf(e.name) : undefined) ?? languageOf(e.name);
       if (!language) {
         skipped.push({ path: rel, reason: 'unsupported' });
         continue;

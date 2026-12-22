@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { documentKindOf, readDocument, DOCUMENT_EXTENSIONS } from '../src/core/documents/index.js';
+import { createHash } from 'node:crypto';
+import { documentKindOf, readDocument, readDocumentFile, DOCUMENT_EXTENSIONS, MAX_DOCUMENT_CHARS } from '../src/core/documents/index.js';
 import { DocumentError } from '../src/core/documents/errors.js';
 import type { PdfJs } from '../src/core/documents/pdf.js';
 import { makeDocx } from './support/zip.js';
@@ -99,5 +100,41 @@ describe('readDocument', () => {
 
   it('turns a damaged docx into a corrupt error', async () => {
     expect(await code(readDocument('docx', utf8('not a zip at all')))).toBe('corrupt');
+  });
+});
+
+describe('readDocumentFile', () => {
+  it('makes a file whose hash and size are those of the original bytes', async () => {
+    const bytes = utf8('Hello there.\n');
+    const f = await readDocumentFile('docs/a.txt', bytes);
+    expect(f).toEqual({
+      path: 'docs/a.txt',
+      language: 'text',
+      content: 'Hello there.\n',
+      size: 13,
+      hash: createHash('sha256').update(bytes).digest('hex'),
+    });
+  });
+
+  it('names the language after the kind, and carries notes only when there are some', async () => {
+    const docx = makeDocx('<w:p><w:r><w:t>Hi</w:t></w:r></w:p>');
+    const f = await readDocumentFile('x.docx', docx);
+    expect([f.language, f.content, f.hash]).toEqual(['docx', 'Hi\n', createHash('sha256').update(docx).digest('hex')]);
+    expect(f.notes).toBeUndefined();
+    expect((await readDocumentFile('y.docx', makeDocx(''))).notes).toEqual(['no text found']);
+  });
+
+  it('cuts text at a line end under the character cap and says so', async () => {
+    const line = 'word '.repeat(19) + 'word\n'; // 100 characters
+    const bytes = utf8(line.repeat(MAX_DOCUMENT_CHARS / 100 + 50));
+    const f = await readDocumentFile('big.txt', bytes);
+    expect(f.content.length).toBe(MAX_DOCUMENT_CHARS);
+    expect(f.content.endsWith('\n')).toBe(true);
+    expect(f.notes).toEqual([`text cut at ${MAX_DOCUMENT_CHARS.toLocaleString('en-US')} characters`]);
+    expect(f.size).toBe(bytes.length);
+  });
+
+  it('refuses a file that is not a document', async () => {
+    expect(await code(readDocumentFile('a.ts', utf8('x')))).toBe('unsupported');
   });
 });

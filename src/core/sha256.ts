@@ -16,7 +16,11 @@ const rotr = (x: number, n: number): number => (x >>> n) | (x << (32 - n));
 
 /** Lower-case hex SHA-256 of the UTF-8 bytes of `text`. */
 export function sha256Hex(text: string): string {
-  const data = new TextEncoder().encode(text);
+  return sha256HexBytes(new TextEncoder().encode(text));
+}
+
+/** Lower-case hex SHA-256 of raw bytes, for hashing a file as it was before it was read as text. */
+export function sha256HexBytes(data: Uint8Array): string {
   const bitLength = data.length * 8;
   // Message + 0x80 + zero padding + 64-bit big-endian length, rounded up to a 64-byte block.
   const padded = new Uint8Array(Math.ceil((data.length + 9) / 64) * 64);
