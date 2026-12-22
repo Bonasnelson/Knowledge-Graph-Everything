@@ -8,6 +8,7 @@ import { resolveConfig } from '../src/config.js';
 import { DocumentError } from '../src/core/documents/errors.js';
 import type { PdfJs } from '../src/core/documents/pdf.js';
 import { makeDocx, makeZip } from './support/zip.js';
+import { makePdf } from './support/pdf.js';
 
 let root: string;
 
@@ -133,5 +134,13 @@ describe('scan with documents on', () => {
     const r = await run({ documents: true });
     expect(r.files).toEqual([]);
     expect(r.skipped.map((s) => s.path)).toEqual(['.env.txt']);
+  });
+
+  const [major = 0, minor = 0] = process.versions.node.split('.').map(Number);
+  it.skipIf(!(major > 22 || (major === 22 && minor >= 13)))('reads a real PDF from disk with the default pdf.js', async () => {
+    await put('paper.pdf', makePdf([[{ text: 'Annual Report', size: 24, y: 700 }, { text: 'Acme grew in Paris.', size: 12, y: 660 }]]));
+    const r = await run({ documents: true });
+    expect(r.skipped).toEqual([]);
+    expect(r.files.map((f) => [f.path, f.language, f.content])).toEqual([['paper.pdf', 'pdf', '# Annual Report\n\nAcme grew in Paris.\n']]);
   });
 });

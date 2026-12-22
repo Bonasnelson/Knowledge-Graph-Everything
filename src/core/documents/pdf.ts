@@ -161,8 +161,8 @@ function toDocumentError(e: unknown): DocumentError {
 /** Read the text of a PDF. Throws a DocumentError (corrupt, encrypted) rather than returning bad text. */
 export async function pdfToText(bytes: Uint8Array, pdfjs: PdfJs, limits: PdfLimits = DEFAULT_PDF_LIMITS): Promise<PdfResult> {
   const started = Date.now();
-  // pdf.js takes ownership of the buffer it is given, so it gets a copy.
-  const task = pdfjs.getDocument({ data: bytes.slice(), isEvalSupported: false, disableFontFace: true, useSystemFonts: false, verbosity: 0 });
+  // pdf.js takes ownership of the buffer it is given, so it gets a copy. A plain Uint8Array: pdf.js refuses a Node Buffer, which a file read gives.
+  const task = pdfjs.getDocument({ data: new Uint8Array(bytes), isEvalSupported: false, disableFontFace: true, useSystemFonts: false, verbosity: 0 });
   try {
     const doc = await task.promise;
     const lines: Line[] = [];

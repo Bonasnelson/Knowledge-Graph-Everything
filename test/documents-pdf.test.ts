@@ -101,6 +101,12 @@ describe('pdfToText with pdf.js and a hand-written PDF', () => {
     expect(result).toEqual({ text: '# Annual Report\n\nAcme grew in Paris and hired Maria (CEO).\n', pages: 2, truncated: false });
   });
 
+  run('reads a Node Buffer, which is what a file read gives (pdf.js refuses a Buffer as it is)', async () => {
+    const bytes = Buffer.from(makePdf([[{ text: 'Annual Report', size: 24, y: 700 }, { text: 'Acme grew in Paris.', size: 12, y: 660 }]]));
+    const result = await pdfToText(bytes, await loadPdfJs());
+    expect(result.text).toBe('# Annual Report\n\nAcme grew in Paris.\n');
+  });
+
   run('gives no text for a page that only draws shapes (a scanned PDF)', async () => {
     expect(await pdfToText(makePdf([[]]), await loadPdfJs())).toEqual({ text: '', pages: 1, truncated: false });
   });
