@@ -12,6 +12,8 @@ describe('relationship weights', () => {
       calls: 0.7,
       references: 0.3,
       contains: 1.0,
+      mentions: 0.5,
+      'relates-to': 0.3,
     });
     expect([...REL_TYPES].sort()).toEqual(Object.keys(REL_WEIGHTS).sort());
   });
@@ -22,5 +24,12 @@ describe('relationship weights', () => {
     expect(RUNTIME_TYPES).not.toContain('contains');
     expect(DEPENDENCY_TYPES).not.toContain('contains');
     expect(DEPENDENCY_TYPES).toContain('type-depends-on');
+  });
+
+  it('keeps document edges out of every dependency list', () => {
+    for (const t of ['mentions', 'relates-to'] as const) {
+      expect(RUNTIME_TYPES).not.toContain(t);
+      expect(DEPENDENCY_TYPES).not.toContain(t);
+    }
   });
 });

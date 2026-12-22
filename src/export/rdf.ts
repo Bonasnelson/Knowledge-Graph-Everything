@@ -28,6 +28,8 @@ const DIRECT: Record<RelType, string> = {
   calls: 'calls',
   references: 'references',
   contains: 'contains',
+  mentions: 'mentions',
+  'relates-to': 'relatesTo',
 };
 
 export const entityIri = (id: string): string => `urn:kg:entity:${encodeURIComponent(id)}`;

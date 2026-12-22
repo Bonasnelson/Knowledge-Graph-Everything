@@ -1,5 +1,5 @@
 import type { Graph, Problem } from './contracts.js';
-import { ENTITY_KINDS, REL_TYPES, REL_WEIGHTS, type EntityKind, type RelType } from './schema.js';
+import { ENTITY_KINDS, GLOBAL_KINDS, REL_TYPES, REL_WEIGHTS, type EntityKind, type RelType } from './schema.js';
 
 type Kinds = readonly EntityKind[];
 
@@ -20,12 +20,14 @@ const ENDPOINTS: Record<RelType, { source: Kinds; target: Kinds }> = {
   },
   contains: {
     source: ['project', 'directory', 'file', 'class', 'interface', 'enum', 'section', 'config-property'],
-    target: ENTITY_KINDS.filter((k) => k !== 'project' && k !== 'external-module'),
+    target: ENTITY_KINDS.filter((k) => k !== 'project' && k !== 'external-module' && !GLOBAL_KINDS.includes(k)),
   },
+  mentions: { source: ['file', 'section'], target: GLOBAL_KINDS },
+  'relates-to': { source: GLOBAL_KINDS, target: GLOBAL_KINDS },
 };
 
 /** Entities that legitimately have no container. */
-const ROOTS: Kinds = ['project', 'external-module'];
+const ROOTS: Kinds = ['project', 'external-module', ...GLOBAL_KINDS];
 
 /**
  * Check a built graph. Nothing is fixed or dropped here: every finding is returned so the caller can decide.

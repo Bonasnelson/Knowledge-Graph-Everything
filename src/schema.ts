@@ -15,6 +15,12 @@ export const ENTITY_KINDS = [
   'dependency',
   'config-property',
   'section',
+  // Document kinds (Phase 5.2). They are global: one entity per name, shared by every document that mentions it.
+  'concept',
+  'person',
+  'organization',
+  'place',
+  'term',
 ] as const;
 export type EntityKind = (typeof ENTITY_KINDS)[number];
 
@@ -27,6 +33,9 @@ export const REL_TYPES = [
   'calls',
   'references',
   'contains',
+  // Document edges (Phase 5.2). The predicate of a relates-to edge goes in metadata.predicate.
+  'mentions',
+  'relates-to',
 ] as const;
 export type RelType = (typeof REL_TYPES)[number];
 
@@ -39,6 +48,8 @@ export const REL_WEIGHTS: Record<RelType, number> = {
   calls: 0.7,
   references: 0.3,
   contains: 1.0,
+  mentions: 0.5,
+  'relates-to': 0.3,
 };
 
 /** Edges that exist at run time. Type-only and structural edges are never in this list. */
@@ -53,6 +64,9 @@ export const DEPENDENCY_TYPES: readonly RelType[] = [
   'calls',
   'references',
 ];
+
+/** Kinds that name something in a text rather than something in a file tree. They have no container. */
+export const GLOBAL_KINDS: readonly EntityKind[] = ['concept', 'person', 'organization', 'place', 'term'];
 
 export const CONFIDENCE = { resolved: 1.0, heuristic: 0.6 } as const;
 

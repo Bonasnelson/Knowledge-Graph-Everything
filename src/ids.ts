@@ -54,3 +54,8 @@ export function dirId(path: string): string {
 export function externalId(name: string): string {
   return `external-module:${encodePart(name).replace(/%3A/g, ':')}`;
 }
+
+/** `term:<key>`. One id per normalised key, so the same term in two documents is one entity. */
+export function termId(key: string): string {
+  return `term:${encodePart(key)}`;
+}
