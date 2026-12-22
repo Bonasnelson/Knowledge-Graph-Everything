@@ -2,7 +2,7 @@
 
 Builds one accurate knowledge graph of a codebase and exports it to the tools you already use.
 
-It reads source, docs and config, records what it finds with where it found it (file, line, evidence), stores the graph in AgentDB (SQLite), and writes it out as JSON, JSONL, Neo4j (Cypher and CSV), an Obsidian vault, GraphML, GEXF, RDF (Turtle and JSON-LD), GraphSON, or a DOT or Mermaid dependency diagram. One canonical graph, many outputs; each exporter works on its own and none depends on another.
+It reads source, docs and config, records what it finds with where it found it (file, line, evidence), stores the graph in a local SQLite file, and writes it out as JSON, JSONL, Neo4j (Cypher and CSV), an Obsidian vault, GraphML, GEXF, RDF (Turtle and JSON-LD), GraphSON, or a DOT or Mermaid dependency diagram. One canonical graph, many outputs; each exporter works on its own and none depends on another.
 
 - **Value imports and type-only imports stay separate.** `import { type User, UserService } from './x'` is two relationships with different weights, so a cycle that exists only in types is not reported as a runtime cycle.
 - **Nothing is invented.** A reference that cannot be resolved goes to a list with a reason; it never becomes a guessed edge.
@@ -13,7 +13,7 @@ It reads TypeScript, JavaScript, Python, Markdown, JSON and YAML. Python imports
 
 ## Try it
 
-Not published to npm yet. From a clone (Node 20.9 or newer; the install is large because AgentDB brings its own dependencies):
+Not published to npm yet. From a clone (Node 20.9 or newer; about 120 MB installed):
 
 ```sh
 npm ci && npm run build
@@ -36,7 +36,7 @@ node dist/cli.js search "read user input" --semantic --root /path/to/project
 
 `kg mcp` offers eight read-only tools to an AI agent: `search`, `get_entity`, `neighbors`, `impact`, `cycles`, `hubs`, `layers` and `report`. It never builds or writes, and it tells the agent that names and paths in results are data, not instructions. Example client entry: `{ "command": "node", "args": ["/path/to/dist/cli.js", "mcp", "/path/to/project"] }`.
 
-`kg embed` is optional and loads an embedding model: the first run downloads about 90 MB. If the model cannot load, it stops instead of storing a stand-in. Only entity names, paths and descriptions are embedded, never file contents.
+`kg embed` is optional and needs the AgentDB package for its embedding model, which is not installed by default: run `npm install agentdb` first (it adds about 700 MB for the model runtime), and the first run then downloads about 90 MB. If the model cannot load, it stops instead of storing a stand-in. Only entity names, paths and descriptions are embedded, never file contents.
 
 Exit codes: `0` success, `1` error, `2` findings (cycles or layer violations). Every command takes `--json`.
 
