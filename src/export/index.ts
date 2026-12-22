@@ -1,8 +1,10 @@
 import type { ExportAdapter, ExportOptions, ExportReport, Graph } from '../contracts.js';
 import { jsonAdapter, jsonlAdapter } from './json.js';
 import { neo4jCsvAdapter, neo4jCypherAdapter } from './neo4j.js';
+import { dotAdapter } from './dot.js';
 import { gexfAdapter } from './gexf.js';
 import { graphmlAdapter } from './graphml.js';
+import { mermaidAdapter } from './mermaid.js';
 import { obsidianAdapter } from './obsidian.js';
 
 /** Every export format by the name used on the command line. Each adapter stands alone; none reads another's output. */
@@ -13,6 +15,8 @@ export const ADAPTERS: Readonly<Record<string, ExportAdapter>> = {
   'neo4j-csv': neo4jCsvAdapter,
   graphml: graphmlAdapter,
   gexf: gexfAdapter,
+  dot: dotAdapter,
+  mermaid: mermaidAdapter,
   obsidian: obsidianAdapter,
 };
 

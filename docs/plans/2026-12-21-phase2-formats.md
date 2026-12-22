@@ -13,7 +13,8 @@ Scope from `docs/planning/implementation-roadmap.md`: GraphML, GEXF, DOT, Mermai
 ## Tasks
 - [x] 15. GraphML and GEXF 1.3. Files: `src/export/xml.ts` (escape, sanitize), `src/export/graphml.ts`, `src/export/gexf.ts`, tests. Test: parsed by xmldom; node and edge counts, every edge endpoint exists, keys declared, hostile text round-trips (minus replaced characters), same bytes on re-export.
   Done: 12 tests (xmldom parse, hostile text, determinism, refusals); mutation check red; real run on this repo parsed 646 nodes and 1,219 edges in both files with no parser messages. Not run: Gephi or yEd import.
-- [ ] 16. DOT and Mermaid file-dependency views. Files: `src/export/view.ts` (lifting, cycle marks), `dot.ts`, `mermaid.ts`. Test: DOT parsed and laid out by Graphviz; Mermaid parsed; hostile labels cannot add nodes or edges; cycle files marked.
+- [x] 16. DOT and Mermaid file-dependency views. Files: `src/export/view.ts` (lifting, cycle marks), `dot.ts`, `mermaid.ts`. Test: DOT parsed and laid out by Graphviz; Mermaid parsed; hostile labels cannot add nodes or edges; cycle files marked.
+  Done: 10 tests (Graphviz layout via @viz-js/viz, Mermaid parse plus a strict line grammar because Mermaid's public API returns no AST, hostile labels, cycles, determinism); 4 mutation checks red; real run on this repo: Graphviz laid out 122 files and 277 edges, Mermaid parsed. Not run: rendering the Mermaid diagram.
 - [ ] 17. RDF/Turtle and JSON-LD from one triple model (`src/export/rdf.ts`). Test: n3 parses Turtle; jsonld expands JSON-LD to quads; both give the same triple set; literals round-trip.
 - [ ] 18. GraphSON 3.0 (adjacency-list lines). Test: typed values, outE/inE consistent with the graph. Not loaded into TinkerPop.
 - [ ] 19. CLI registration, docs (usage, validation, README), decision 7, CI unchanged.
