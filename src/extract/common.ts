@@ -6,7 +6,8 @@ export function isTestPath(path: string): boolean {
   return (
     /\.(test|spec)\.[^/]+$/.test(path) ||
     /(^|\/)(__tests__|tests?)\//.test(path) ||
-    /(^|\/)(test_[^/]*|[^/]*_test|conftest)\.pyi?$/.test(path)
+    /(^|\/)(test_[^/]*|[^/]*_test|conftest)\.pyi?$/.test(path) ||
+    /_test\.go$/.test(path)
   );
 }
 

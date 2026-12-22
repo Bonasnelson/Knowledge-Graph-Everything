@@ -1,5 +1,7 @@
 import type { Extraction } from '../contracts.js';
 import type { ScanFile } from '../scan.js';
+import { makeFileEntity } from './common.js';
+import { extractGo } from './go.js';
 import { extractJson } from './json.js';
 import { extractMarkdown } from './markdown.js';
 import { extractPython } from './python.js';
@@ -24,6 +26,10 @@ export function extractFile(file: ScanFile, options: ExtractOptions = {}): Extra
       return extractTypeScript(file);
     case 'python':
       return extractPython(file);
+    case 'go':
+      return extractGo(file);
+    case 'gomod':
+      return { entities: [makeFileEntity(file)], refs: [] };
     case 'markdown':
       return options.documents === true ? extractDocument(file) : extractMarkdown(file);
     case 'json':
