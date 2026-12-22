@@ -163,6 +163,8 @@ kg diff base.db --markdown --fail-on cycles,layers
 
 `kg diff` compares dependencies by what they connect, not by id, so a rebuild does not look like a change. It exits `2` when the change adds a cycle (`--fail-on cycles`) or crosses a layer rule (`--fail-on layers`, which needs `layers` in `kg.config.json`). `--markdown` prints a table and short lists that you can post as a pull-request comment.
 
+**Can a pull request be checked automatically?** Copy [`examples/github-actions/kg-diff.yml`](examples/github-actions/kg-diff.yml) to `.github/workflows/`. For each pull request it builds the graph of the base commit and of the branch, writes the `kg diff` table to the job summary, keeps one comment on the pull request up to date (skipped for pull requests from forks, which get a read-only token), and fails the job when the change adds a cycle. Add `layers` to its `--fail-on` when `kg.config.json` has layer rules. Until the package is on npm the workflow builds the tool from this repository; pin that clone to a commit you have read.
+
 **Where is the risk?** `kg analyze hotspots` ranks files by how often they change times how many files depend on them, and `kg analyze cochange` shows files that change together, including pairs with no import between them (a hidden coupling). Both read `git log` on demand and are not stored in the graph. Commits that touch more than 50 graph files (bulk renames, formatting) are left out. The MCP server does not offer them, because it never runs git.
 
 **How is the code grouped?** `kg analyze communities` clusters the file graph (Louvain, deterministic) and `--suggest-layers` turns the groups into rules you can paste into `kg.config.json`.

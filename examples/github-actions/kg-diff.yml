@@ -1,0 +1,81 @@
+# Copy to .github/workflows/kg-diff.yml in the project you want to watch.
+#
+# On every pull request it builds the knowledge graph of the base commit and of the pull request,
+# compares them, shows the result in the job summary, keeps one comment on the pull request up to date,
+# and fails the job when the change adds a dependency cycle.
+name: Knowledge graph diff
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  # Needed only for the comment. A pull request from a fork gets a read-only token, so the comment is skipped
+  # there and the job summary still has the result.
+  pull-requests: write
+
+jobs:
+  kg-diff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # The base commit has to be in the clone.
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      # The package is not on npm yet, so build the tool from its repository. Replace "main" with a commit
+      # you have read, so a later change to the tool cannot alter your pipeline. The tool goes outside the
+      # workspace so that it is not scanned as part of your project. Once the package is published, this step
+      # becomes "npm install --global knowledge-graph-everything" and the commands below use "kg" in place of "node $KG".
+      - name: Install kg
+        run: |
+          git clone --depth 1 --branch main https://github.com/Bonasnelson/Knowledge-Graph-Everything.git "$RUNNER_TEMP/kg-tool"
+          (cd "$RUNNER_TEMP/kg-tool" && npm ci --ignore-scripts && npm run build)
+
+      - name: Build the graph of the base commit and of this pull request
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          KG="$RUNNER_TEMP/kg-tool/dist/cli.js"
+          git worktree add "$RUNNER_TEMP/base" "$BASE_SHA"
+          node "$KG" build "$RUNNER_TEMP/base" --db "$RUNNER_TEMP/base.db"
+          node "$KG" build . --db "$RUNNER_TEMP/head.db"
+
+      - name: Compare
+        id: diff
+        run: |
+          KG="$RUNNER_TEMP/kg-tool/dist/cli.js"
+          # Add ",layers" to --fail-on when kg.config.json has layer rules.
+          set +e
+          node "$KG" diff "$RUNNER_TEMP/base.db" "$RUNNER_TEMP/head.db" --markdown --fail-on cycles > "$RUNNER_TEMP/kg-diff.md"
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+          cat "$RUNNER_TEMP/kg-diff.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Comment on the pull request
+        if: always() && github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/github-script@v7
+        env:
+          REPORT: ${{ runner.temp }}/kg-diff.md
+        with:
+          script: |
+            const fs = require('fs');
+            const marker = '<!-- kg-diff -->';
+            if (!fs.existsSync(process.env.REPORT)) return;
+            // A comment is limited to 65536 characters.
+            const body = `${marker}\n${fs.readFileSync(process.env.REPORT, 'utf8').slice(0, 60000)}`;
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number });
+            const mine = comments.find((c) => c.body && c.body.startsWith(marker) && c.user.type === 'Bot');
+            if (mine) await github.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body });
+            else await github.rest.issues.createComment({ owner, repo, issue_number, body });
+
+      - name: Fail when the change adds a cycle
+        if: steps.diff.outputs.code != '0'
+        run: |
+          echo "kg diff exited with ${{ steps.diff.outputs.code }} (2 means the change adds a cycle; 1 is an error)."
+          exit 1
