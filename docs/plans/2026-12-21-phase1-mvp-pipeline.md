@@ -54,10 +54,11 @@ Rules for every task: tests build secrets and hostile names at run time in a tem
   Test: hostile names; path escape refused; non-manifest file untouched; sorted output identical across runs; parsed back equals graph
   Verify: `npx vitest run test/export-json.test.ts test/writer.test.ts` -> passed
   Done: 33 tests pass (25 writer, 8 json/jsonl; 192 total), typecheck exit 0, 2026-12-21. The writer allows only `[A-Za-z0-9._-]` path segments, refuses links and reserved Windows names, writes via temp file and rename, records sha256 per file in `.kg-export`, never overwrites or deletes a file it did not generate or that was edited since, and `--force` only permits a non-empty folder. The slugger found a real bug while testing: `con.txt-<hash>` is still the CON device on Windows, so reserved prefixes get an `f-` prefix. JSON files carry `schemaVersion` and an untrusted-text notice; JSONL escapes U+2028/2029.
-- [ ] 11. Exports (b): Neo4j Cypher and CSV.
+- [x] 11. Exports (b): Neo4j Cypher and CSV.
   Files: src/export/neo4j.ts, test/export-neo4j.test.ts
   Test: hostile values round-trip through a statement tokenizer and a CSV parser; only allowlisted labels/types; no DELETE/DROP; loss notes present
   Verify: `npx vitest run test/export-neo4j.test.ts` -> passed
+  Done: 10 tests pass (202 total), typecheck exit 0, 2026-12-21. Two adapters, `neo4j-cypher` (`graph.cypher`, one statement per line, `CREATE CONSTRAINT IF NOT EXISTS` and `MERGE` only) and `neo4j-csv` (`nodes.csv`, `relationships.csv` in neo4j-admin import layout, RFC 4180 with CRLF, `--safe-csv` guard). Labels and types come from fixed tables. A mutation check (stop escaping `'`) made two tests fail. NOT verified: no Neo4j is installed here, so neither output has been imported into a database; tests use a small tokenizer and CSV reader. Shared helpers moved to `src/export/common.ts`.
 - [ ] 12. Exports (c): Obsidian vault.
   Files: src/export/obsidian.ts, test/export-obsidian.test.ts
   Test: frontmatter re-parses to input; wikilinks resolve to existing notes; hostile fence/`]]`/Templater text inert; user-edited note skipped and reported; stale cleanup only for manifest files
