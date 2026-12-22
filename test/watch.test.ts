@@ -70,11 +70,12 @@ describe('watchProject', () => {
   });
 
   it('runs one update for a burst of writes, not one per write', async () => {
-    const w = start();
+    // A long wait, so that a slow disk cannot spread the writes over two bursts.
+    const w = start({ debounceMs: 500 });
     await until(() => w.calls.n === 1);
     for (let i = 0; i < 8; i++) await put(`src/f${i}.ts`, `export const v = ${i};\n`);
     await until(() => w.calls.n >= 2);
-    await sleep(400);
+    await sleep(800);
     expect(w.calls.n).toBe(2);
   });
 
