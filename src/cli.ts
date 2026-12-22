@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Command, CommanderError, Option } from 'commander';
 import { AnalysisError, cycles, hubs, impact, type CycleScope } from './analysis.js';
+import { pastedTextFile } from './core/documents/index.js';
 import { BuildError, buildGraph, updateGraph, type BuildReport } from './build.js';
 import { searchGraph, SearchError, MAX_SEARCH_LIMIT } from './search.js';
 import { createAgentDbEmbedder, embedderForSearch, embedGraph, EmbedError, semanticSearch, type Embedder } from './embed.js';
@@ -26,6 +27,25 @@ export interface Io {
   cwd: string;
   /** Replaces the real embedding model; tests only. */
   embedder?: () => Promise<Embedder>;
+  /** Standard input as chunks. Missing or throwing when nothing is piped in. */
+  stdin?: () => AsyncIterable<Uint8Array>;
+}
+
+/** The most piped text `kg build --text` reads. */
+const MAX_STDIN_BYTES = 5 * 1024 * 1024;
+
+async function readStdinText(io: Io): Promise<string> {
+  if (io.stdin === undefined) throw new CliError('No text on standard input. Pipe some in, for example: cat notes.txt | kg build --text');
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const c of io.stdin()) {
+    size += c.length;
+    if (size > MAX_STDIN_BYTES) throw new CliError('The text on standard input is more than 5 MB. Save it as a file and use --documents instead.');
+    chunks.push(c);
+  }
+  const text = new TextDecoder().decode(Buffer.concat(chunks));
+  if (text.trim() === '') throw new CliError('No text on standard input. Pipe some in, for example: cat notes.txt | kg build --text');
+  return text;
 }
 
 /** A mistake by the person typing the command: reported plainly, exit code 1. */
@@ -93,11 +113,14 @@ export async function runCli(argv: string[], io: Io): Promise<number> {
       .addOption(dbOption())
       .addOption(jsonOption())
       .option('--allow-broad-root', 'allow a drive root or home folder as the project root')
-      .action(async (rootArg: string | undefined, o: { db?: string; json?: boolean; allowBroadRoot?: boolean }) => {
+      .option('--documents', 'also read .txt, .pdf and .docx files, and find terms in them and in markdown')
+      .option('--text', 'also read text from standard input (up to 5 MB) as pasted-text.txt')
+      .action(async (rootArg: string | undefined, o: { db?: string; json?: boolean; allowBroadRoot?: boolean; documents?: boolean; text?: boolean }) => {
         const root = resolve(io.cwd, rootArg ?? '.');
         const user = await loadConfigFile(root);
         const run = mode === 'build' ? buildGraph : updateGraph;
-        const report: BuildReport = await run({ root, dbPath: o.db ? resolve(io.cwd, o.db) : undefined, user, allowBroadRoot: o.allowBroadRoot });
+        const extraFiles = o.text ? [await pastedTextFile(await readStdinText(io))] : undefined;
+        const report: BuildReport = await run({ root, dbPath: o.db ? resolve(io.cwd, o.db) : undefined, user, allowBroadRoot: o.allowBroadRoot, documents: o.documents, extraFiles });
         emit(report, () => formatBuild(mode, report), !!o.json);
       });
   }
@@ -274,7 +297,11 @@ function describe(err: unknown): string {
 // Run only when started as the program, not when imported by tests or the library.
 const entry = process.argv[1];
 if (entry && import.meta.url === pathToFileURL(realpathSync(entry)).href) {
-  runCli(process.argv.slice(2), { out: (s) => void process.stdout.write(s), err: (s) => void process.stderr.write(s), cwd: process.cwd() }).then(
+  runCli(process.argv.slice(2), { out: (s) => void process.stdout.write(s), err: (s) => void process.stderr.write(s), cwd: process.cwd(), stdin: () => {
+      if (process.stdin.isTTY) throw new CliError('No text on standard input. Pipe some in, for example: cat notes.txt | kg build --text');
+      return process.stdin;
+    },
+  }).then(
     (c) => {
       process.exitCode = c;
     },

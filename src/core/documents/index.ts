@@ -79,3 +79,11 @@ export async function readDocumentFile(path: string, bytes: Uint8Array, options:
   if (notes.length > 0) file.notes = notes;
   return file;
 }
+
+/** The path a pasted text gets in the graph. A file of that name in the folder is replaced by the paste. */
+export const PASTED_TEXT_PATH = 'pasted-text.txt';
+
+/** Treat pasted text as a text document, so it goes through the same reader and the same caps. */
+export function pastedTextFile(text: string): Promise<ScanFile> {
+  return readDocumentFile(PASTED_TEXT_PATH, new TextEncoder().encode(text), {});
+}

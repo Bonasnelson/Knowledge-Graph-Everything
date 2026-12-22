@@ -10,7 +10,7 @@ import type { PdfJs } from './core/documents/pdf.js';
 import { extractFile } from './extract/index.js';
 import { initPython } from './extract/python-node.js';
 import { safePrint } from './redact.js';
-import { scan, type SkipReason } from './scan.js';
+import { scan, type ScanFile, type SkipReason } from './scan.js';
 import { openStore } from './store.js';
 
 /** Bump when an extractor or the resolver changes what it produces, so stored raw records are re-extracted. */
@@ -37,6 +37,8 @@ export interface BuildOptions {
   allowBroadRoot?: boolean;
   /** Read `.txt`, `.pdf` and `.docx` files and mine documents for terms. Default: off. */
   documents?: boolean;
+  /** Files that exist only in memory, such as pasted text. They replace a scanned file with the same path. */
+  extraFiles?: ScanFile[];
   /** The pdf.js runtime for PDFs. Default: the optional `pdfjs-dist` package. Tests only. */
   pdfjs?: PdfJs | (() => Promise<PdfJs>);
   /** Called with the relative path just before a source file is opened. Lets tests prove what was never read. */
@@ -135,6 +137,10 @@ async function run(opts: BuildOptions, force: boolean): Promise<BuildReport> {
       const startedAt = new Date().toISOString();
       const scanned = await scan(config, { allowBroadRoot: opts.allowBroadRoot, onOpen: opts.onOpen, documents: opts.documents, pdfjs: opts.pdfjs });
       // The default key must not change: it would make every existing graph re-extract once.
+      if (opts.extraFiles !== undefined && opts.extraFiles.length > 0) {
+        const extra = new Map(opts.extraFiles.map((f) => [f.path, f]));
+        scanned.files = [...scanned.files.filter((f) => !extra.has(f.path)), ...extra.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+      }
       const key = skipKey(opts.documents === true ? { limits: config.limits, documents: true } : config.limits);
 
       return await store.transaction(async () => {

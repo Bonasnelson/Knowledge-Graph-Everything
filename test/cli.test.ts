@@ -21,6 +21,21 @@ async function kg(...args: string[]): Promise<{ code: number; out: string; err: 
   return { code, out, err };
 }
 
+async function kgIn(stdin: string | Uint8Array[], ...args: string[]): Promise<{ code: number; out: string; err: string }> {
+  let out = '';
+  let err = '';
+  const chunks = typeof stdin === 'string' ? [new TextEncoder().encode(stdin)] : stdin;
+  const code = await runCli(args, {
+    out: (s) => (out += s),
+    err: (s) => (err += s),
+    cwd: base,
+    stdin: async function* () {
+      yield* chunks;
+    },
+  });
+  return { code, out, err };
+}
+
 /** Two dimensions: how often "lone" and "types" occur in the text. */
 function fakeModel(active: Embedder['active'] = 'transformers'): Embedder {
   const vec = (t: string) => new Float32Array(['lone', 'types'].map((w) => t.toLowerCase().split(w).length - 1));
@@ -280,5 +295,53 @@ describe('kg usage', () => {
     expect((await kg('--help')).code).toBe(0);
     const bad = await kg('frobnicate');
     expect(bad.code).toBe(1);
+  });
+});
+
+describe('kg build --documents and --text', () => {
+  it('reads text files only with --documents', async () => {
+    await put('notes.txt', 'Ada Lovelace met Charles Babbage.\n\nAda Lovelace wrote to Charles Babbage.\n');
+    const off = JSON.parse((await kg('build', 'demo', '--json')).out);
+    const on = JSON.parse((await kg('build', 'demo', '--documents', '--json')).out);
+    expect(on.filesScanned).toBe(off.filesScanned + 1);
+    expect(on.entities).toBeGreaterThan(off.entities + 2); // the file and two terms
+  });
+
+  it('builds a graph from piped text as pasted-text.txt', async () => {
+    const base0 = JSON.parse((await kg('build', 'demo', '--json')).out);
+    const r = await kgIn('Ada Lovelace met Charles Babbage.\n\nAda Lovelace wrote to Charles Babbage.\n', 'build', 'demo', '--text', '--json');
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.out).filesScanned).toBe(base0.filesScanned + 1);
+    const found = await kg('search', 'pasted-text', '--root', 'demo');
+    expect(found.out).toContain('pasted-text.txt');
+  });
+
+  it('refuses empty or blank piped text with a clear message', async () => {
+    for (const text of ['', '  \n\t\n']) {
+      const r = await kgIn(text, 'build', 'demo', '--text');
+      expect(r.code).not.toBe(0);
+      expect(r.err).toContain('No text on standard input');
+    }
+  });
+
+  it('refuses piped text over 5 MB without reading it all', async () => {
+    const mb = new Uint8Array(1024 * 1024).fill(97);
+    const r = await kgIn(Array.from({ length: 7 }, () => mb), 'build', 'demo', '--text');
+    expect(r.code).not.toBe(0);
+    expect(r.err).toContain('more than 5 MB');
+  });
+
+  it('works together with --documents and keeps the folder files', async () => {
+    await put('notes.txt', 'Plain notes about a project.\n');
+    const base0 = JSON.parse((await kg('build', 'demo', '--json')).out);
+    const r = await kgIn('Pasted words here.\n', 'build', 'demo', '--documents', '--text', '--json');
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.out).filesScanned).toBe(base0.filesScanned + 2);
+  });
+
+  it('does not touch the folder it builds from', async () => {
+    const before = (await readdir(root)).sort();
+    await kgIn('Some text.\n', 'build', 'demo', '--text');
+    expect((await readdir(root)).sort()).toEqual([...before, '.kg'].sort());
   });
 });
