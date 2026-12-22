@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { sha256Hex } from './core/sha256.js';
 import type { EntityKind, RelType } from './schema.js';
 
 // Percent-encode the characters that structure an id, plus control characters, so ids cannot collide.
@@ -37,7 +37,7 @@ export function parseEntityId(id: string): { kind: string; path: string; qualifi
 }
 
 export function relationshipId(type: RelType, sourceId: string, targetId: string, sourceFile: string): string {
-  return createHash('sha256').update([type, sourceId, targetId, sourceFile].join('|')).digest('hex').slice(0, 16);
+  return sha256Hex([type, sourceId, targetId, sourceFile].join('|')).slice(0, 16);
 }
 
 /** `project:<name>` */

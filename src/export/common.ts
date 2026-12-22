@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { sha256Hex } from '../core/sha256.js';
 import type { ExportOptions, ExportReport, Graph, Problem } from '../contracts.js';
 import { ENTITY_KINDS, REL_TYPES } from '../schema.js';
 import { ExportError, openWriter } from './writer.js';
@@ -84,7 +84,7 @@ export function opaqueIds(prefix: string, ids: readonly string[]): Map<string, s
   const map = new Map<string, string>();
   const owner = new Map<string, string>();
   for (const id of ids) {
-    const short = prefix + createHash('sha256').update(id).digest('hex').slice(0, 16);
+    const short = prefix + sha256Hex(id).slice(0, 16);
     const other = owner.get(short);
     if (other !== undefined && other !== id) throw new ExportError('duplicate', 'two ids share one short id; export stopped');
     owner.set(short, id);

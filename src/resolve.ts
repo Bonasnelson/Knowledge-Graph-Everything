@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { sha256Hex } from './core/sha256.js';
 import { builtinModules } from 'node:module';
 import picomatch from 'picomatch';
 import ts from 'typescript';
@@ -295,7 +295,7 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
   const unresolved = new Map<string, Unresolved>();
   function addUnresolved(type: RelType, ref: RawRef, reason: string, targetText = ref.targetText): void {
     const source = ref.sourceId;
-    const id = createHash('sha256').update([type, source, targetText, reason].join('|')).digest('hex').slice(0, 16);
+    const id = sha256Hex([type, source, targetText, reason].join('|')).slice(0, 16);
     if (unresolved.has(id)) return;
     unresolved.set(id, {
       id,
