@@ -44,10 +44,11 @@ Rules for every task: tests build secrets and hostile names at run time in a tem
   Test: two builds identical; update equals full rebuild; move, delete, edit; empty repo; crash injection keeps old DB; second run blocked; raw DB bytes contain no planted secret
   Verify: `npx vitest run test/store.test.ts test/build.test.ts` -> passed
   Done: 12 store + 15 build tests pass on native better-sqlite3, and the same 27 pass on sql.js (`npm run test:sqljs`); 142 total, typecheck exit 0, 2026-12-21. Deviation: one SQLite transaction replaces temp-and-rename (a crash or validation error rolls back, so the old graph survives; the crash test proves it). `buildGraph` re-extracts everything, `updateGraph` only changed files; both rerun resolution on all raw records. Moves are detected within one run by equal content hash; aliases follow chained moves. Files past `maxFiles` are neither added nor deleted and the report says `truncated`.
-- [ ] 9. Analysis: runtime and type graphs, cycles (SCC, self-loops), impact, neighbours, hubs.
+- [x] 9. Analysis: runtime and type graphs, cycles (SCC, self-loops), impact, neighbours, hubs.
   Files: src/analysis.ts, test/analysis.test.ts
   Test: regression: type-only cycle gives zero runtime cycles, real cycle found, contains ignored, impact excludes type-only
   Verify: `npx vitest run test/analysis.test.ts` -> passed
+  Done: 17 tests pass (159 total), typecheck exit 0, 2026-12-21. `cycles` (iterative Tarjan, file level, symbol edges lifted onto files, scopes runtime/type/all, dynamic imports off by default), `impact` (reverse walk over runtime edges, type edges opt-in, aliases, min confidence), `hubs` (distinct neighbours). Neighbours stay in the store (`neighbors`, alias-aware), so analysis does not duplicate it.
 - [ ] 10. Exports (a): shared safe-writer (slug, containment, manifest, atomic write) and JSON and JSONL adapters.
   Files: src/export/{writer,json}.ts, tests
   Test: hostile names; path escape refused; non-manifest file untouched; sorted output identical across runs; parsed back equals graph
