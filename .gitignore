@@ -39,3 +39,6 @@ tmp/
 .kg/
 *.db
 .claude/settings.local.json
+
+# Project documents stay local
+/docs/
