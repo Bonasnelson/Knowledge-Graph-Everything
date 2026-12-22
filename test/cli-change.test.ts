@@ -100,6 +100,31 @@ describe('kg changed', () => {
   });
 });
 
+describe('kg analyze unused', () => {
+  it('lists exported symbols and files nothing depends on, and says when only tests do', async () => {
+    const r = await kg('analyze', 'unused', '--root', root);
+    expect(r.code).toBe(0);
+    // app is exported and nobody imports app.ts; other is imported only by a test; run and load are used by name
+    expect(r.out.split('\n').slice(0, 9)).toEqual([
+      'Exported symbols nothing depends on (2)',
+      '  variable:src/app.ts#app  src/app.ts:2',
+      '  variable:src/other.ts#other  src/other.ts:1  [only tests use it]',
+      '',
+      'Files nothing imports (2)',
+      '  file:src/app.ts  src/app.ts:1',
+      '  file:src/other.ts  src/other.ts:1  [only tests use it]',
+      '',
+      expect.stringMatching(/^These have no dependency edge/),
+    ]);
+  });
+
+  it('gives the same as JSON', async () => {
+    const r = JSON.parse((await kg('analyze', 'unused', '--root', root, '--json')).out);
+    expect(r.symbols.map((s: { id: string }) => s.id)).toEqual(['variable:src/app.ts#app', 'variable:src/other.ts#other']);
+    expect(r.files.map((f: { id: string; reason: string }) => `${f.id} ${f.reason}`)).toEqual(['file:src/app.ts no-dependants', 'file:src/other.ts tests-only']);
+  });
+});
+
 describe('kg diff', () => {
   let dir: string;
   const w = async (rel: string, content: string) => {

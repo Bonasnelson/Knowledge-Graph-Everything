@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Command, CommanderError, Option } from 'commander';
 import { AnalysisError, cycles, hubs, impact, type CycleScope } from './analysis.js';
-import { affectedByChange, diffGraphs, formatDiffMarkdown, shortestPath, type GraphDiff } from './change.js';
+import { affectedByChange, diffGraphs, formatDiffMarkdown, shortestPath, unusedCandidates, type GraphDiff, type UnusedCandidate } from './change.js';
 import { changedSince, GitError } from './git.js';
 import { pastedTextFile } from './core/documents/index.js';
 import { LlmError, type LlmClient } from './core/llm/client.js';
@@ -270,6 +270,26 @@ export async function runCli(argv: string[], io: Io): Promise<number> {
         () => (hits.length === 0 ? 'Nothing depends on it.' : hits.map((h) => `${h.depth}  ${safePrint(h.id)}  (${h.via}, confidence ${h.confidence})`).join('\n')),
         !!o.json,
       );
+    });
+
+  analyze
+    .command('unused')
+    .description('Code that looks unused: exported symbols and source files nothing depends on. Places to look, not code to delete.')
+    .addOption(rootOption()).addOption(dbOption()).addOption(jsonOption())
+    .option('--include-types', 'also list exported interfaces and type aliases (many false alarms)')
+    .addOption(new Option('--limit <n>', 'most items listed per section').argParser(positiveInt('--limit')).default(50))
+    .action(async (o: { root: string; db?: string; json?: boolean; limit: number; includeTypes?: boolean }) => {
+      const report = await withGraph(o, async (g) => unusedCandidates(g, { includeTypes: o.includeTypes }));
+      const row = (c: UnusedCandidate) =>
+        safePrint(`${c.id}  ${c.file}${c.line === undefined ? '' : `:${c.line}`}${c.reason === 'tests-only' ? '  [only tests use it]' : ''}${c.documented ? '  [mentioned in docs]' : ''}`);
+      const text = () => {
+        const part = (title: string, rows: UnusedCandidate[]) =>
+          rows.length === 0 ? [] : [`${title} (${rows.length})`, ...rows.slice(0, o.limit).map((c) => `  ${row(c)}`), ...(rows.length > o.limit ? [`  ...and ${rows.length - o.limit} more`] : []), ''];
+        const out = [...part('Exported symbols nothing depends on', report.symbols), ...part('Files nothing imports', report.files)];
+        if (out.length === 0) return 'Nothing looks unused.';
+        return [...out, 'These have no dependency edge in the graph. A dynamic import, a public API, a framework that finds files by name or a script run by hand leaves no edge, so check before deleting.'].join('\n');
+      };
+      emit(report, text, !!o.json);
     });
 
   analyze

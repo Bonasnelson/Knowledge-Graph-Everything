@@ -312,3 +312,115 @@ export function formatDiffMarkdown(diff: GraphDiff, opts: MarkdownOptions = {}):
   if (diff.layerViolations) section('Layer violations removed', diff.layerViolations.removed, violation);
   return lines.join('\n');
 }
+
+// ---- unused ----------------------------------------------------------------------------------
+
+export interface UnusedCandidate {
+  id: string;
+  kind: EntityKind;
+  file: string;
+  line?: number;
+  /** `no-dependants`: nothing depends on it. `tests-only`: only test files do. */
+  reason: 'no-dependants' | 'tests-only';
+  /** Prose (a README, a doc) mentions it. That is not a use, but it often means a public API. */
+  documented: boolean;
+}
+
+export interface UnusedReport {
+  /** Exported functions, classes, types and variables with no dependant. */
+  symbols: UnusedCandidate[];
+  /** Source files nothing imports. */
+  files: UnusedCandidate[];
+}
+
+const SYMBOL_KINDS: readonly EntityKind[] = ['function', 'class', 'enum', 'variable'];
+/** Interfaces and type aliases are erased at run time and are often used only as annotations, which leave few edges. */
+const TYPE_KINDS: readonly EntityKind[] = ['interface', 'type'];
+const CODE_LANGUAGES = new Set(['typescript', 'javascript', 'python', 'go']);
+/** Files that nothing imports by design: entry points, declarations, tool configuration. */
+const ENTRY_FILE = /(^|\/)((index|main|cli|setup|conftest|__init__|__main__)\.[^/.]+|[^/]+\.d\.ts|[^/]+\.config\.[^/.]+)$/;
+const USE_TYPES = new Set<RelType>([...RUNTIME_TYPES, 'type-depends-on']);
+
+/**
+ * Code that looks unused: no edge in the graph depends on it. This is a list of places to look, not of things to delete.
+ * A dynamic import, a framework that finds files by name, a public API or a script run by hand all leave no edge.
+ */
+export interface UnusedOptions {
+  /** Also list exported interfaces and type aliases. Off by default: they produce many false alarms. */
+  includeTypes?: boolean;
+}
+
+export function unusedCandidates(graph: Graph, opts: UnusedOptions = {}): UnusedReport {
+  const symbolKinds = opts.includeTypes ? [...SYMBOL_KINDS, ...TYPE_KINDS] : SYMBOL_KINDS;
+  const byId = new Map(graph.entities.map((e) => [e.id, e]));
+  const testFiles = new Set(graph.entities.filter((e) => e.kind === 'file' && e.metadata.isTest === true).map((e) => e.file_path));
+  const isTestFile = (path: string | undefined): boolean => path !== undefined && testFiles.has(path);
+
+  // Who depends on each entity, as the files they sit in (an entity without a file counts as a non-test source).
+  const users = new Map<string, Set<string | undefined>>();
+  const mentioned = new Set<string>();
+  const usersOfFile = new Map<string, Set<string | undefined>>();
+  // An import names what it takes from a file but points at the file, so the names are kept per file: file -> name -> importers.
+  // `*` stands for "everything": a namespace import, a re-export of everything, or an import that names nothing.
+  const importedNames = new Map<string, Map<string, Set<string | undefined>>>();
+  const addSource = <K>(m: Map<K, Set<string | undefined>>, key: K, source: string | undefined) => {
+    const set = m.get(key) ?? new Set();
+    set.add(source);
+    m.set(key, set);
+  };
+  for (const r of graph.relationships) {
+    const s = byId.get(r.source_entity_id);
+    const t = byId.get(r.target_entity_id);
+    if (!s || !t || s.id === t.id) continue;
+    if (r.relationship_type === 'references') {
+      mentioned.add(t.id);
+      continue;
+    }
+    if (!USE_TYPES.has(r.relationship_type)) continue;
+    addSource(users, t.id, s.file_path);
+    if (t.file_path !== undefined && t.file_path !== s.file_path) {
+      addSource(usersOfFile, t.file_path, s.file_path);
+      if (t.kind === 'file' && (r.relationship_type === 'imports' || r.relationship_type === 'type-depends-on')) {
+        const named = Array.isArray(r.metadata.specifiers) ? (r.metadata.specifiers as unknown[]).filter((n): n is string => typeof n === 'string') : [];
+        // An import that names nothing is a side effect only when the extractor says so; otherwise it may use any export.
+        const names = named.length > 0 ? named : r.metadata.form === 'side-effect' ? [] : ['*'];
+        const perFile = importedNames.get(t.file_path) ?? new Map<string, Set<string | undefined>>();
+        for (const n of names) addSource(perFile, n, s.file_path);
+        importedNames.set(t.file_path, perFile);
+      }
+    }
+  }
+  const usersOfSymbol = (e: Entity): Set<string | undefined> => {
+    const all = new Set(users.get(e.id));
+    const perFile = importedNames.get(e.file_path ?? '');
+    const exportNames = Array.isArray(e.metadata.exportNames) ? (e.metadata.exportNames as string[]) : [e.name];
+    for (const n of [...exportNames, '*']) for (const f of perFile?.get(n) ?? []) all.add(f);
+    return all;
+  };
+
+  const reasonOf = (sources: Set<string | undefined> | undefined): UnusedCandidate['reason'] | undefined => {
+    if (sources === undefined || sources.size === 0) return 'no-dependants';
+    return [...sources].every(isTestFile) ? 'tests-only' : undefined;
+  };
+  const candidate = (e: Entity, reason: UnusedCandidate['reason']): UnusedCandidate => {
+    const c: UnusedCandidate = { id: e.id, kind: e.kind, file: e.file_path ?? '', reason, documented: mentioned.has(e.id) };
+    if (e.line_start !== undefined) c.line = e.line_start;
+    return c;
+  };
+
+  const symbols: UnusedCandidate[] = [];
+  const files: UnusedCandidate[] = [];
+  for (const e of graph.entities) {
+    if (e.file_path === undefined || isTestFile(e.file_path)) continue;
+    if (e.kind === 'file') {
+      if (e.language === undefined || !CODE_LANGUAGES.has(e.language) || ENTRY_FILE.test(e.file_path)) continue;
+      const reason = reasonOf(usersOfFile.get(e.file_path));
+      if (reason !== undefined) files.push(candidate(e, reason));
+    } else if (symbolKinds.includes(e.kind) && e.metadata.exported === true) {
+      const reason = reasonOf(usersOfSymbol(e));
+      if (reason !== undefined) symbols.push(candidate(e, reason));
+    }
+  }
+  const order = (a: UnusedCandidate, b: UnusedCandidate) => cmp(a.id, b.id);
+  return { symbols: symbols.sort(order), files: files.sort(order) };
+}
