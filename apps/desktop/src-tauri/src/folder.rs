@@ -232,4 +232,23 @@ mod tests {
             assert!(grant.read("papers/notes.txt", 100).is_err());
         }
     }
+
+    /// A folder inside the picked one replaced by a link to somewhere else: the file's own entry is a plain file,
+    /// so only the check of where it really lives catches it. Junctions need no privilege on Windows.
+    #[test]
+    fn a_folder_swapped_for_a_link_out_of_the_folder_is_refused() {
+        let d = tempdir().unwrap();
+        let root = d.path().join("papers");
+        put(&root, "sub/a.txt", "inside");
+        put(d.path(), "elsewhere/a.txt", "secret");
+        let (_, grant) = list_folder(&root, 100).unwrap();
+        assert_eq!(grant.read("papers/sub/a.txt", 100).unwrap(), b"inside");
+        fs::remove_dir_all(root.join("sub")).unwrap();
+        #[cfg(windows)]
+        let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(root.join("sub")).arg(d.path().join("elsewhere")).output().map(|o| o.status.success()).unwrap_or(false);
+        #[cfg(not(windows))]
+        let made = std::os::unix::fs::symlink(d.path().join("elsewhere"), root.join("sub")).is_ok();
+        assert!(made, "could not create the link this test needs");
+        assert_eq!(grant.read("papers/sub/a.txt", 100).unwrap_err(), "That file is not part of the folder you picked.");
+    }
 }
