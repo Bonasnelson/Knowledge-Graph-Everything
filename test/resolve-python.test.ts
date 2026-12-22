@@ -46,8 +46,8 @@ describe('python module index', () => {
   it('resolves relative imports by level', () => {
     expect(imp('core', 'app/util/text.py', [], 2)).toEqual([{ kind: 'internal', path: 'app/core.py', specifiers: [], viaSubmodule: false }]);
     expect(imp('text', 'app/util/__init__.py', [], 1)).toEqual([{ kind: 'internal', path: 'app/util/text.py', specifiers: [], viaSubmodule: false }]);
+    // Only a submodule is named, so there is no edge to the package's own __init__.
     expect(imp('', 'app/core.py', ['util'], 1)).toEqual([
-      { kind: 'internal', path: 'app/__init__.py', specifiers: ['util'], viaSubmodule: false },
       { kind: 'internal', path: 'app/util/__init__.py', specifiers: ['util'], viaSubmodule: true },
     ]);
   });
@@ -71,6 +71,18 @@ describe('python module index', () => {
     expect(imp('stubs.s', 'main.py')).toEqual([{ kind: 'internal', path: 'stubs/s.pyi', specifiers: [], viaSubmodule: false }]);
     expect(imp('ns', 'main.py', ['a'])).toEqual([{ kind: 'internal', path: 'ns/a.py', specifiers: ['a'], viaSubmodule: true }]);
     expect(imp('ns', 'main.py', ['zzz'])).toEqual([{ kind: 'unresolved', reason: 'module-not-found', target: 'ns.zzz' }]);
+  });
+
+  it('lets a namespace folder neither shadow the stdlib nor vanish', () => {
+    const i = createPythonIndex(['t/typing/a.py', 't/ns/b.py', 't/x.py']);
+    // Regression: tests/typing/ swallowed every `import typing` in its siblings, leaving no edge at all.
+    expect(i.resolve({ level: 0, module: 'typing', specifiers: [] }, 't/x.py')).toEqual([{ kind: 'external', name: 'typing', builtin: true, specifiers: [] }]);
+    expect(i.resolve({ level: 0, module: 'typing', specifiers: ['Any'] }, 't/x.py')).toEqual([{ kind: 'external', name: 'typing', builtin: true, specifiers: ['Any'] }]);
+    expect(i.resolve({ level: 0, module: 'ns', specifiers: [] }, 't/x.py')).toEqual([{ kind: 'unresolved', reason: 'namespace-package', target: 'ns' }]);
+    // A submodule of the stdlib-named folder is still found when asked for by name.
+    expect(i.resolve({ level: 0, module: 'typing', specifiers: ['a'] }, 't/x.py')).toEqual([
+      { kind: 'internal', path: 't/typing/a.py', specifiers: ['a'], viaSubmodule: true },
+    ]);
   });
 
   it('prefers the importing package root over the repo root', () => {
@@ -108,6 +120,7 @@ describe('python graph', () => {
     const reasons = g.unresolved.map((u) => `${u.target_text}:${u.reason}`).sort();
     expect(reasons).toEqual(['...:relative-beyond-top-level', 'pkg.nope:module-not-found']);
     expect(edges(g, 'imports')).toContain('file:pkg/a.py -> file:pkg/__init__.py');
+    expect(edges(g, 'imports')).not.toContain('file:pkg/a.py -> file:pkg/nope.py');
   });
 
   it('marks function-scope imports dynamic so they stay out of cycles', () => {
@@ -163,6 +176,17 @@ describe('python graph', () => {
     });
     expect(edges(g, 'extends')).toEqual(['class:a.py#C -> class:a.py#P', 'class:x.ts#K -> class:y.ts#y']);
     expect(edges(g, 'imports')).toEqual(['file:x.ts -> file:y.ts']);
+  });
+});
+
+describe('python package imports', () => {
+  it('makes no cycle of a child that imports its sibling submodule from the package', () => {
+    const g = build({
+      'pkg/__init__.py': 'from .core import Core\n',
+      'pkg/core.py': 'from . import types\nclass Core: ...\n',
+      'pkg/types.py': 'X = 1\n',
+    });
+    expect(edges(g, 'imports')).toEqual(['file:pkg/__init__.py -> file:pkg/core.py', 'file:pkg/core.py -> file:pkg/types.py']);
   });
 });
 

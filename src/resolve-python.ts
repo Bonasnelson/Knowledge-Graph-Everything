@@ -120,7 +120,17 @@ export function createPythonIndex(filePaths: Iterable<string>): PythonIndex {
         if (sub && sub !== found.file) submodules.set(s, sub);
       }
     }
-    if (found.file) {
+    // A folder with no __init__ is a namespace package: Python prefers a real module of the same name (`tests/typing/`
+    // does not shadow the stdlib `typing`), so with no submodule to point at it falls back to the outside module.
+    if (!found.file && submodules.size === 0 && imp.level === 0) {
+      const head = parts[0] ?? '';
+      if (PYTHON_STDLIB.has(head)) return [{ kind: 'external', name: head, builtin: true, specifiers: imp.specifiers }];
+      if (wanted.length === 0) return [{ kind: 'unresolved', reason: 'namespace-package', target: shown }];
+    }
+    // `from . import sub` names only submodules: the package itself is always loaded first, so an edge to its
+    // __init__ would turn every parent/child pair into a cycle without saying anything about a dependency.
+    const onlySubmodules = wanted.length > 0 && wanted.every((s) => submodules.has(s));
+    if (found.file && !onlySubmodules) {
       out.push({ kind: 'internal', path: found.file, specifiers: imp.specifiers, viaSubmodule: false });
     }
     for (const [name, path] of submodules) out.push({ kind: 'internal', path, specifiers: [name], viaSubmodule: true });
