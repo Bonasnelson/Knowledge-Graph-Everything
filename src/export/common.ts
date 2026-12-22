@@ -1,7 +1,7 @@
 import { sha256Hex } from '../core/sha256.js';
-import type { ExportOptions, ExportReport, Graph, Problem } from '../contracts.js';
+import type { ExportOptions, ExportReport, Graph, MemorySink, Problem } from '../contracts.js';
 import { ENTITY_KINDS, REL_TYPES } from '../schema.js';
-import { ExportError, openWriter } from './writer.js';
+import { ExportError } from './names.js';
 
 export const FEATURES = ['directed', 'weights', 'properties', 'multi-edges', 'provenance'] as const;
 
@@ -40,10 +40,13 @@ export function duplicateIds(graph: Graph): Problem[] {
   return problems;
 }
 
-/** Validate, then write every file through the safe writer. Nothing is written when the graph has errors. */
+/**
+ * Validate, then write every file. A folder path goes through the safe disk writer; a MemorySink keeps the files in
+ * memory. Nothing is written when the graph has errors.
+ */
 export async function writeFiles(
   problems: Problem[],
-  out: string,
+  out: string | MemorySink,
   options: ExportOptions | undefined,
   files: [string, string][],
   losses: string[] = [],
@@ -52,6 +55,12 @@ export async function writeFiles(
   if (errors.length > 0) {
     throw new ExportError('invalid-graph', `graph cannot be exported: ${errors.length} problems, first: ${errors[0]!.code} ${errors[0]!.path ?? ''}`);
   }
+  if (typeof out !== 'string') {
+    for (const [name, content] of files) await out.write(name, content);
+    return { files: files.map(([name]) => name).sort(), skipped: [], removed: [], losses };
+  }
+  // Loaded only for a folder, so a browser bundle never reaches node:fs.
+  const { openWriter } = await import('./writer.js');
   const writer = await openWriter(out, { force: options?.force });
   for (const [name, content] of files) await writer.write(name, content);
   const summary = await writer.finish();

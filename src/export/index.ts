@@ -1,4 +1,4 @@
-import type { ExportAdapter, ExportOptions, ExportReport, Graph } from '../contracts.js';
+import type { ExportAdapter, ExportOptions, ExportReport, Graph, MemorySink } from '../contracts.js';
 import { jsonAdapter, jsonlAdapter } from './json.js';
 import { neo4jCsvAdapter, neo4jCypherAdapter } from './neo4j.js';
 import { dotAdapter } from './dot.js';
@@ -28,7 +28,7 @@ export const ADAPTERS: Readonly<Record<string, ExportAdapter>> = {
 
 export const FORMATS: readonly string[] = Object.keys(ADAPTERS);
 
-export function exportGraph(graph: Graph, format: string, out: string, options: ExportOptions = {}): Promise<ExportReport> {
+export function exportGraph(graph: Graph, format: string, out: string | MemorySink, options: ExportOptions = {}): Promise<ExportReport> {
   const adapter = Object.hasOwn(ADAPTERS, format) ? ADAPTERS[format] : undefined;
   if (!adapter) throw new Error(`Unknown export format "${format}". Choose one of: ${FORMATS.join(', ')}.`);
   return adapter.export(graph, out, options);

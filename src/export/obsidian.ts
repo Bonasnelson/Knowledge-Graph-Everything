@@ -2,7 +2,7 @@ import { stringify } from 'yaml';
 import type { ExportAdapter, Graph, Problem } from '../contracts.js';
 import { ENTITY_KINDS, type Entity, type EntityKind, type Relationship } from '../schema.js';
 import { byId, duplicateIds, NOTICE, writeFiles } from './common.js';
-import { makeSlugger } from './writer.js';
+import { makeSlugger } from './names.js';
 
 /** Kinds that get a note of their own. Everything else is listed inside the note of the file that declares it. */
 const NOTE_FOLDER: Partial<Record<EntityKind, string>> = {

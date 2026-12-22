@@ -116,8 +116,15 @@ export interface ExportOptions {
   force?: boolean;
 }
 
+/** Where an export goes when it is not a folder: files are collected here and the caller decides what to do with them. */
+export interface MemorySink {
+  readonly files: Map<string, string>;
+  write(rel: string, content: string): Promise<void>;
+}
+
 export interface ExportAdapter {
-  export(graph: Graph, out: string, options?: ExportOptions): Promise<ExportReport>;
+  /** `out` is a folder path, or a {@link MemorySink} to keep the files in memory. */
+  export(graph: Graph, out: string | MemorySink, options?: ExportOptions): Promise<ExportReport>;
   validate(graph: Graph, options?: ExportOptions): Problem[];
   getSupportedFeatures(): Feature[];
   getFormatMetadata(): FormatMeta;
