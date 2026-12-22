@@ -25,6 +25,7 @@
     jsonld: 'Linked data JSON',
     graphson: 'TinkerPop and Gremlin',
     obsidian: 'A vault of linked notes',
+    html: 'One page to open in a browser',
   };
 
   let dialog: HTMLDialogElement;

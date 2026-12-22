@@ -5,6 +5,7 @@ import { dotAdapter } from './dot.js';
 import { gexfAdapter } from './gexf.js';
 import { graphmlAdapter } from './graphml.js';
 import { graphsonAdapter } from './graphson.js';
+import { htmlAdapter } from './html.js';
 import { jsonldAdapter } from './jsonld.js';
 import { mermaidAdapter } from './mermaid.js';
 import { obsidianAdapter } from './obsidian.js';
@@ -24,6 +25,7 @@ export const ADAPTERS: Readonly<Record<string, ExportAdapter>> = {
   jsonld: jsonldAdapter,
   graphson: graphsonAdapter,
   obsidian: obsidianAdapter,
+  html: htmlAdapter,
 };
 
 export const FORMATS: readonly string[] = Object.keys(ADAPTERS);
