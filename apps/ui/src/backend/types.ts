@@ -1,0 +1,116 @@
+import type { Cycle } from '../../../../src/analysis.js';
+import type { SearchHit } from '../../../../src/search.js';
+import type { View } from '../lib/view.js';
+import type { SkippedInput } from '../lib/input.js';
+
+// What the screens may ask of the engine behind them. The page implements it with a Web Worker; the desktop app
+// implements the same interface with native commands, so the screens do not change.
+
+export interface PickedFile {
+  /** Path inside the picked folder (`webkitRelativePath`), or just the file name. */
+  path: string;
+  size: number;
+  blob: Blob;
+}
+export interface LoadRequest {
+  files: PickedFile[];
+  pasted?: string;
+  /** Name shown for the graph, usually the picked folder. */
+  project: string;
+}
+export type Stage = 'reading' | 'building' | 'model';
+export interface Progress {
+  stage: Stage;
+  done: number;
+  total: number;
+  path?: string;
+}
+export interface Handlers {
+  onProgress?: (p: Progress) => void;
+  signal?: AbortSignal;
+}
+
+export interface Summary {
+  project: string;
+  entities: number;
+  relationships: number;
+  unresolved: number;
+}
+export interface LoadResult {
+  summary: Summary;
+  view: View;
+  skipped: SkippedInput[];
+  notes: string[];
+}
+
+export interface ModelOffer {
+  documents: number;
+  chunks: number;
+  /** The cost range and a note that it was counted on the device. */
+  text: string;
+}
+export interface ModelOutcome extends LoadResult {
+  /** Documents the model could not read; they keep their local result. */
+  failed: { path: string; reason: string }[];
+  aborted: boolean;
+}
+
+export interface Neighbour {
+  id: string;
+  name: string;
+  kind: string;
+  type: string;
+  direction: 'out' | 'in';
+  /** The quote from the source that supports the link, when there is one. */
+  evidence?: string;
+  line?: number;
+}
+export interface EntityDetail {
+  id: string;
+  name: string;
+  kind: string;
+  description?: string;
+  file?: string;
+  line?: number;
+  neighbours: Neighbour[];
+  /** True when there are more links than the list shows. */
+  more: boolean;
+}
+export interface HubRow {
+  id: string;
+  name: string;
+  kind: string;
+  fanIn: number;
+  fanOut: number;
+}
+export interface CycleRow {
+  /** Names along the cycle, first repeated at the end. */
+  names: string[];
+  ids: string[];
+}
+export interface ImpactRow {
+  id: string;
+  name: string;
+  kind: string;
+  depth: number;
+}
+export interface ExportFile {
+  name: string;
+  bytes: Uint8Array;
+  files: string[];
+}
+
+export interface Backend {
+  load(request: LoadRequest, handlers?: Handlers): Promise<LoadResult>;
+  modelOffer(): Promise<ModelOffer>;
+  /** The key is used for this call only. */
+  runModel(options: { apiKey: string; model?: string }, handlers?: Handlers): Promise<ModelOutcome>;
+  search(query: string): Promise<SearchHit[]>;
+  detail(id: string): Promise<EntityDetail>;
+  hubs(): Promise<HubRow[]>;
+  cycles(): Promise<CycleRow[]>;
+  impact(id: string): Promise<ImpactRow[]>;
+  exportZip(format: string): Promise<ExportFile>;
+}
+
+export type { Cycle };
