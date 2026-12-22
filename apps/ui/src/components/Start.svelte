@@ -1,20 +1,24 @@
 <script lang="ts">
   import type { PickedFile, Progress } from '../backend/types.js';
+  import type { Platform } from '../platform/types.js';
   import { filesFromDrop, filesFromList } from '../lib/pick.js';
 
   interface Props {
+    platform: Platform;
     busy: boolean;
     progress?: Progress;
     error?: string;
     onbuild: (files: PickedFile[], pasted: string) => void;
     oncancel: () => void;
   }
-  let { busy, progress, error, onbuild, oncancel }: Props = $props();
+  let { platform, busy, progress, error, onbuild, oncancel }: Props = $props();
 
   let files = $state.raw<PickedFile[]>([]);
   let pasted = $state('');
   let over = $state(false);
   let reading = $state(false);
+  let nativeNote = $state('');
+  let nativeError = $state('');
   let fileInput: HTMLInputElement;
   let folderInput: HTMLInputElement;
 
@@ -30,6 +34,24 @@
     reading = true;
     try {
       files = await filesFromDrop(event.dataTransfer);
+    } finally {
+      reading = false;
+    }
+  }
+  async function chooseNative() {
+    nativeNote = '';
+    nativeError = '';
+    reading = true;
+    try {
+      const pick = await platform.pickFolder?.();
+      if (pick === null || pick === undefined) return;
+      files = pick.files;
+      const notes: string[] = [];
+      if (pick.truncated) notes.push(`The folder has more files than the ${pick.files.length.toLocaleString('en-US')} listed here; the rest are left out.`);
+      if (pick.ignoredFolders > 0) notes.push(`${pick.ignoredFolders.toLocaleString('en-US')} folder${pick.ignoredFolders === 1 ? '' : 's'} of dependencies, build output or version control left out.`);
+      nativeNote = notes.join(' ');
+    } catch (e) {
+      nativeError = e instanceof Error ? e.message : String(e);
     } finally {
       reading = false;
     }
@@ -52,7 +74,11 @@
     <span class="muted">Text, Markdown, PDF, Word (.docx) and source code</span>
     <div class="row">
       <button class="btn" type="button" onclick={() => fileInput.click()} disabled={busy}>Choose files</button>
-      <button class="btn" type="button" onclick={() => folderInput.click()} disabled={busy}>Choose a folder</button>
+      {#if platform.pickFolder}
+        <button class="btn" type="button" onclick={chooseNative} disabled={busy || reading}>Choose a folder</button>
+      {:else}
+        <button class="btn" type="button" onclick={() => folderInput.click()} disabled={busy}>Choose a folder</button>
+      {/if}
     </div>
     <input bind:this={fileInput} type="file" multiple hidden onchange={picked} />
     <input bind:this={folderInput} type="file" webkitdirectory hidden onchange={picked} />
@@ -64,6 +90,9 @@
       <button class="link" type="button" onclick={() => (files = [])} disabled={busy}>Clear</button>
     </div>
   {/if}
+
+  {#if nativeNote}<p class="muted" role="note">{nativeNote}</p>{/if}
+  {#if nativeError}<p class="error" role="alert">{nativeError}</p>{/if}
 
   <label class="paste">
     <span><strong>Or paste text</strong> <span class="muted">(an article, notes, a transcript)</span></span>
@@ -82,7 +111,7 @@
   {:else}
     <div class="actions">
       <button class="btn primary" type="button" disabled={!canBuild} onclick={() => onbuild(files, pasted)}>Build the graph</button>
-      <span class="privacy">Everything is read and built in this page. Nothing is uploaded.</span>
+      <span class="privacy">{platform.kind === 'desktop' ? 'Everything is read and built on this computer. Nothing is uploaded.' : 'Everything is read and built in this page. Nothing is uploaded.'}</span>
     </div>
   {/if}
 </div>

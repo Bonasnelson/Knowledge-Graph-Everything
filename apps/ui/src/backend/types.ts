@@ -10,7 +10,8 @@ export interface PickedFile {
   /** Path inside the picked folder (`webkitRelativePath`), or just the file name. */
   path: string;
   size: number;
-  blob: Blob;
+  /** The file's bytes. Absent for a file the desktop app lists from a folder: the engine then asks the app for it. */
+  blob?: Blob;
 }
 export interface LoadRequest {
   files: PickedFile[];
@@ -103,8 +104,8 @@ export interface ExportFile {
 export interface Backend {
   load(request: LoadRequest, handlers?: Handlers): Promise<LoadResult>;
   modelOffer(): Promise<ModelOffer>;
-  /** The key is used for this call only. */
-  runModel(options: { apiKey: string; model?: string }, handlers?: Handlers): Promise<ModelOutcome>;
+  /** The key is used for this call only. The desktop app holds the key itself, so it passes none. */
+  runModel(options: { apiKey?: string; model?: string }, handlers?: Handlers): Promise<ModelOutcome>;
   search(query: string): Promise<SearchHit[]>;
   detail(id: string): Promise<EntityDetail>;
   hubs(): Promise<HubRow[]>;

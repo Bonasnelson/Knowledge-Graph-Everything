@@ -1,3 +1,4 @@
+import type { HostApi } from './host.js';
 import type { Backend, Handlers, Progress } from './types.js';
 
 // The page talks to the engine in a Web Worker through these messages. Both ends take a port, so the tests
@@ -26,6 +27,13 @@ interface Call {
 interface Cancel {
   cancel: number;
 }
+/** The worker asks the page to do something only the page can (call a native command). */
+interface HostCall {
+  host: number;
+  op: keyof HostApi;
+  args: unknown[];
+}
+type HostReply = { hostReply: number; ok: true; value: unknown } | { hostReply: number; ok: false; message: string };
 type Reply = { id: number; kind: 'progress'; progress: Progress } | { id: number; kind: 'done'; value: unknown } | { id: number; kind: 'fail'; name: string; message: string; code?: string };
 
 /** An error from the other side of the port, with the same message and (for model errors) the same code. */
@@ -43,7 +51,8 @@ export class RemoteError extends Error {
 export function serve(backend: Backend, port: PortLike): void {
   const running = new Map<number, AbortController>();
   port.addEventListener('message', (event) => {
-    const data = event.data as Call | Cancel;
+    const data = event.data as Call | Cancel | HostReply;
+    if ('hostReply' in data) return; // an answer to the worker's own host call, read by hostClient
     if ('cancel' in data) {
       running.get(data.cancel)?.abort();
       return;
@@ -72,11 +81,45 @@ export function serve(backend: Backend, port: PortLike): void {
   port.start?.();
 }
 
-export function connect(port: PortLike): Backend {
+const transferOf = (value: unknown): Transferable[] => (value instanceof Uint8Array ? [value.buffer as ArrayBuffer] : []);
+
+/** In the worker: the page's host functions, called through the port. */
+export function hostClient(port: PortLike): HostApi {
+  let next = 1;
+  const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+  port.addEventListener('message', (event) => {
+    const data = event.data as { hostReply?: number; ok?: boolean; value?: unknown; message?: string };
+    if (typeof data.hostReply !== 'number') return;
+    const p = pending.get(data.hostReply);
+    if (p === undefined) return;
+    pending.delete(data.hostReply);
+    if (data.ok) p.resolve(data.value);
+    else p.reject(new Error(data.message ?? 'The app could not do that.'));
+  });
+  port.start?.();
+  const call = (op: keyof HostApi, args: unknown[]) =>
+    new Promise<unknown>((resolve, reject) => {
+      const id = next++;
+      pending.set(id, { resolve, reject });
+      port.postMessage({ host: id, op, args } satisfies HostCall);
+    });
+  return {
+    readFile: (path) => call('readFile', [path]) as Promise<Uint8Array>,
+    llmRequest: (request) => call('llmRequest', [request]) as ReturnType<HostApi['llmRequest']>,
+  };
+}
+
+/** In the page: `host` answers the worker's host calls. */
+export function connect(port: PortLike, host?: HostApi): Backend {
   let next = 1;
   const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; onProgress?: (p: Progress) => void }>();
   port.addEventListener('message', (event) => {
-    const reply = event.data as Reply;
+    const data = event.data as Reply | HostCall;
+    if ('host' in data) {
+      void answerHost(data);
+      return;
+    }
+    const reply = data;
     const p = pending.get(reply.id);
     if (p === undefined) return;
     if (reply.kind === 'progress') {
@@ -88,6 +131,17 @@ export function connect(port: PortLike): Backend {
     else p.reject(new RemoteError(reply.message, reply.name, reply.code));
   });
   port.start?.();
+
+  async function answerHost(data: HostCall): Promise<void> {
+    try {
+      if (host === undefined) throw new Error('This page has no app behind it.');
+      const value = await (host[data.op] as (...a: unknown[]) => Promise<unknown>)(...data.args);
+      port.postMessage({ hostReply: data.host, ok: true, value } satisfies HostReply, transferOf(value));
+    } catch (error) {
+      // Only the message crosses; it never carries more than the native side chose to say.
+      port.postMessage({ hostReply: data.host, ok: false, message: error instanceof Error ? error.message : String(error) } satisfies HostReply);
+    }
+  }
 
   const call = (op: Op, args: unknown[]): Promise<unknown> => {
     const id = next++;

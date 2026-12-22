@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { createWebBackend } from './backend/web.js';
-  import type { LoadResult, ModelOutcome, PickedFile, Progress } from './backend/types.js';
+  import type { Platform } from './platform/types.js';
+  import type { Backend, LoadResult, ModelOutcome, PickedFile, Progress } from './backend/types.js';
   import ExportDialog from './components/ExportDialog.svelte';
   import GraphView from './components/GraphView.svelte';
   import ModelDialog from './components/ModelDialog.svelte';
@@ -9,7 +9,11 @@
   import Start from './components/Start.svelte';
   import { projectNameFrom } from './lib/pick.js';
 
-  const backend = createWebBackend();
+  interface Props {
+    backend: Backend & { terminate(): void };
+    platform: Platform;
+  }
+  let { backend, platform }: Props = $props();
   onDestroy(() => backend.terminate());
 
   let loaded = $state.raw<LoadResult | undefined>(undefined);
@@ -69,7 +73,7 @@
 </script>
 
 {#if loaded === undefined || starting}
-  <Start {busy} {progress} {error} onbuild={build} oncancel={() => controller?.abort()} />
+  <Start {platform} {busy} {progress} {error} onbuild={build} oncancel={() => controller?.abort()} />
 {:else}
   <div class="work">
     <header class="bar">
@@ -97,6 +101,6 @@
       <SidePanel {backend} {loaded} {selected} bind:tab onselect={select} onhighlight={setHighlight} />
     </div>
   </div>
-  <ExportDialog {backend} open={showExport} onclose={() => (showExport = false)} />
-  <ModelDialog {backend} open={showModel} onclose={() => (showModel = false)} ondone={modelDone} />
+  <ExportDialog {backend} {platform} open={showExport} onclose={() => (showExport = false)} />
+  <ModelDialog {backend} {platform} open={showModel} onclose={() => (showModel = false)} ondone={modelDone} />
 {/if}

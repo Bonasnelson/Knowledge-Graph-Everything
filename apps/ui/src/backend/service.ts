@@ -19,16 +19,18 @@ import type { Backend, EntityDetail, ExportFile, Handlers, LoadRequest, LoadResu
 
 export interface ServiceDeps {
   pdfjs: () => Promise<PdfJs>;
-  /** Makes the model client. Replaced in tests. */
-  makeClient?: (options: { apiKey: string; model?: string }) => Promise<LlmClient>;
+  /** Makes the model client. Replaced in tests and by the desktop app. */
+  makeClient?: (options: { apiKey?: string; model?: string }) => Promise<LlmClient>;
+  /** Reads a file the desktop app listed; the page's own files come with their bytes. */
+  readNative?: (path: string) => Promise<Uint8Array>;
 }
 
 const MAX_NEIGHBOURS = 60;
 const MAX_LIST = 100;
 
-async function defaultClient(options: { apiKey: string; model?: string }): Promise<LlmClient> {
+async function defaultClient(options: { apiKey?: string; model?: string }): Promise<LlmClient> {
   const { createAnthropicClient } = await import('../../../../src/llm/anthropic.js');
-  return createAnthropicClient({ apiKey: options.apiKey, model: options.model, browser: true });
+  return createAnthropicClient({ apiKey: options.apiKey ?? '', model: options.model, browser: true });
 }
 
 export class Service implements Backend {
@@ -57,7 +59,15 @@ export class Service implements Backend {
   }
 
   async load(request: LoadRequest, handlers: Handlers = {}): Promise<LoadResult> {
-    const inputs: InputFile[] = request.files.map((f) => ({ path: f.path, size: f.size, read: async () => new Uint8Array(await f.blob.arrayBuffer()) }));
+    const inputs: InputFile[] = request.files.map((f) => ({
+      path: f.path,
+      size: f.size,
+      read: async () => {
+        if (f.blob !== undefined) return new Uint8Array(await f.blob.arrayBuffer());
+        if (this.deps.readNative === undefined) throw new Error('No way to read this file.');
+        return this.deps.readNative(f.path);
+      },
+    }));
     const read = await collectFiles(inputs, request.pasted, {
       pdfjs: this.deps.pdfjs,
       signal: handlers.signal,
@@ -82,7 +92,7 @@ export class Service implements Backend {
     return { documents: estimate.documents, chunks: estimate.chunks, text: estimate.text };
   }
 
-  async runModel(options: { apiKey: string; model?: string }, handlers: Handlers = {}): Promise<ModelOutcome> {
+  async runModel(options: { apiKey?: string; model?: string }, handlers: Handlers = {}): Promise<ModelOutcome> {
     const plan = this.plan ?? planModel(this.files);
     const client = await (this.deps.makeClient ?? defaultClient)(options);
     const run = await runModel(this.files, plan, client, {
