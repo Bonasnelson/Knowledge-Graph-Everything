@@ -36,3 +36,44 @@ export async function changedSince(root: string, ref: string): Promise<string[]>
     throw new GitError(`git could not compare with ${ref}: ${why.trim().slice(0, 200)}`);
   }
 }
+
+export interface HistoryCommit {
+  /** Lower-cased author email. Used only to count people; callers must not print it. */
+  author: string;
+  files: string[];
+}
+
+export interface HistoryOptions {
+  /** Most recent commits to read. Default 1000. */
+  max?: number;
+}
+
+const MAX_COMMITS = 50_000;
+
+/**
+ * The most recent commits (merges left out) with the files each one touched, as paths relative to `root`, newest first.
+ * Runs git with a fixed argument list and no shell. A path git has to quote (a quote, a backslash or a line break in the name) is left out.
+ */
+export async function commitHistory(root: string, opts: HistoryOptions = {}): Promise<HistoryCommit[]> {
+  const max = opts.max ?? 1000;
+  if (!Number.isInteger(max) || max < 1 || max > MAX_COMMITS) throw new GitError(`The number of commits must be a whole number from 1 to ${MAX_COMMITS}.`);
+  try {
+    const { stdout } = await run(
+      'git',
+      ['-C', root, '-c', 'core.quotepath=false', 'log', '--no-merges', '--no-renames', '--name-only', '--relative', `--max-count=${max}`, '--format=%x1e%ae', '--', '.'],
+      { maxBuffer: 256 * 1024 * 1024, windowsHide: true },
+    );
+    return stdout
+      .split('\x1e')
+      .filter((chunk) => chunk.trim() !== '')
+      .map((chunk) => {
+        const [author = '', ...lines] = chunk.split('\n');
+        return { author: author.trim().toLowerCase(), files: lines.map((l) => l.replace(/\r$/, '')).filter((l) => l !== '' && !l.startsWith('"')) };
+      });
+  } catch (err) {
+    const e = err as NodeJS.ErrnoException & { stderr?: string };
+    if (e.code === 'ENOENT') throw new GitError('git is not installed or not on the PATH.');
+    const why = (e.stderr ?? '').split('\n').find((l) => l.trim() !== '') ?? 'git failed';
+    throw new GitError(`git could not read the history: ${why.trim().slice(0, 200)}`);
+  }
+}

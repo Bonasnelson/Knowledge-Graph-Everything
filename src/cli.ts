@@ -8,7 +8,8 @@ import { Command, CommanderError, Option } from 'commander';
 import { AnalysisError, cycles, hubs, impact, type CycleScope } from './analysis.js';
 import { affectedByChange, diffGraphs, formatDiffMarkdown, shortestPath, unusedCandidates, type GraphDiff, type UnusedCandidate } from './change.js';
 import { communities, suggestLayers } from './communities.js';
-import { changedSince, GitError } from './git.js';
+import { analyzeHistory } from './history.js';
+import { changedSince, commitHistory, GitError } from './git.js';
 import { pastedTextFile } from './core/documents/index.js';
 import { LlmError, type LlmClient } from './core/llm/client.js';
 import { createAnthropicClient, DEFAULT_MODEL } from './llm/anthropic.js';
@@ -322,6 +323,47 @@ export async function runCli(argv: string[], io: Io): Promise<number> {
         const rest = report.unassigned.length - o.limit;
         const none = report.unassigned.length === 0 ? [] : ['', `No group: ${report.unassigned.slice(0, o.limit).map(name).join(', ')}${rest > 0 ? `, ...and ${rest} more` : ''}`];
         return [...[head], ...groups, ...none].join('\n');
+      };
+      emit(report, text, !!o.json);
+    });
+
+  const historyReport = async (o: { root: string; db?: string; commits: number; maxFiles: number; minTogether?: number }) => {
+    const commits = await commitHistory(resolve(io.cwd, o.root), { max: o.commits });
+    return withGraph(o, async (g) => analyzeHistory(g, commits, { maxFilesPerCommit: o.maxFiles, minTogether: o.minTogether }));
+  };
+  const historyOptions = (cmd: Command) =>
+    cmd
+      .addOption(new Option('--commits <n>', 'how many recent commits to read').argParser(positiveInt('--commits')).default(1000))
+      .addOption(new Option('--max-files <n>', 'leave out a commit that touches more files than this').argParser(positiveInt('--max-files')).default(50));
+  const readLine = (r: { commits: number; skipped: number }) => `Read ${r.commits} commit${r.commits === 1 ? '' : 's'} (${r.skipped} left out as too large).`;
+  const bare = (id: string) => safePrint(id.replace(/^file:/, ''));
+
+  historyOptions(analyze.command('hotspots'))
+    .description('Files that change often and that other files depend on, from the git history. Authors are counted, never named.')
+    .addOption(rootOption()).addOption(dbOption()).addOption(jsonOption())
+    .addOption(new Option('--top <n>', 'how many to list').argParser(positiveInt('--top')).default(15))
+    .action(async (o: { root: string; db?: string; json?: boolean; commits: number; maxFiles: number; top: number }) => {
+      const report = await historyReport(o);
+      const text = () =>
+        [
+          `${readLine(report)} Files that change often and that others depend on come first.`,
+          ...report.hotspots.slice(0, o.top).map((h) => `${h.score}  ${bare(h.id)}  commits ${h.commits}, authors ${h.authors}, dependants ${h.dependants}`),
+        ].join('\n');
+      emit(report, text, !!o.json);
+    });
+
+  historyOptions(analyze.command('cochange'))
+    .description('Files that change in the same commits, from the git history, and whether the code links them. A pair with no dependency is coupling the graph does not show.')
+    .addOption(rootOption()).addOption(dbOption()).addOption(jsonOption())
+    .addOption(new Option('--min-together <n>', 'fewest shared commits for a pair').argParser(positiveInt('--min-together')).default(3))
+    .option('--hidden', 'only pairs with no dependency between them')
+    .addOption(new Option('--top <n>', 'how many pairs to list').argParser(positiveInt('--top')).default(20))
+    .action(async (o: { root: string; db?: string; json?: boolean; commits: number; maxFiles: number; minTogether: number; hidden?: boolean; top: number }) => {
+      const full = await historyReport(o);
+      const report = { ...full, coChanges: o.hidden ? full.coChanges.filter((c) => !c.linked) : full.coChanges };
+      const text = () => {
+        const rows = report.coChanges.slice(0, o.top).map((c) => `${c.similarity}  ${c.together} together  ${bare(c.a)}  ${bare(c.b)}  (${c.linked ? 'linked' : 'no dependency'})`);
+        return [`${readLine(report)} Pairs changed together in at least ${o.minTogether} commits, most alike first.`, ...(rows.length === 0 ? ['No pair of files changed together often enough.'] : rows)].join('\n');
       };
       emit(report, text, !!o.json);
     });
