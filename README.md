@@ -1,67 +1,277 @@
 # Knowledge Graph Everything
 
-Builds one accurate knowledge graph of a codebase and exports it to the tools you already use.
+[![CI](https://github.com/Bonasnelson/Knowledge-Graph-Everything/actions/workflows/ci.yml/badge.svg)](https://github.com/Bonasnelson/Knowledge-Graph-Everything/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Node](https://img.shields.io/badge/node-%3E%3D20.9-brightgreen)
 
-It reads source, docs and config, records what it finds with where it found it (file, line, evidence), stores the graph in a local SQLite file, and writes it out as JSON, JSONL, Neo4j (Cypher and CSV), an Obsidian vault, GraphML, GEXF, RDF (Turtle and JSON-LD), GraphSON, or a DOT or Mermaid dependency diagram. One canonical graph, many outputs; each exporter works on its own and none depends on another.
+One canonical knowledge graph of a codebase, with evidence for every edge, exported to the tools you already use.
 
-- **Value imports and type-only imports stay separate.** `import { type User, UserService } from './x'` is two relationships with different weights, so a cycle that exists only in types is not reported as a runtime cycle.
-- **Nothing is invented.** A reference that cannot be resolved goes to a list with a reason; it never becomes a guessed edge.
-- **Incremental.** `kg update` re-reads only files whose content changed and handles moves and deletes. The result equals a full build.
-- **Safe to point at a repo you do not trust.** Secret files are never opened, secret-shaped text is redacted, output folders cannot be escaped, and nothing from the scanned repo reaches your terminal unfiltered. See [SECURITY.md](SECURITY.md).
+`kg` scans source, documentation and configuration, extracts entities and the relationships between them, records where each one came from (file, line, evidence, confidence), checks the result, and keeps it in a local SQLite file. From that single graph it writes JSON, Neo4j, Obsidian, GraphML, GEXF, RDF, GraphSON and diagram formats, answers dependency questions, and serves the graph to AI agents over MCP.
 
-It reads TypeScript, JavaScript, Python, Go, Markdown, JSON and YAML. Python imports under `if TYPE_CHECKING:` are type-only relationships, like `import type` in TypeScript. Go packages are found through `go.mod`: an import links the importing file to the files that declare the names it uses, and calls are linked across files of one package and across imported packages. Go interfaces are satisfied implicitly, so no `implements` edges are drawn. Files that declare the same name under different build tags are treated as alternatives: each gets an edge, at confidence 0.6; a file marked `//go:build ignore` is left out of its package. Other languages are planned, not built.
+## Contents
 
-## Try it
+- [Why this exists](#why-this-exists)
+- [Design principles](#design-principles)
+- [Quick start](#quick-start)
+- [Language support](#language-support)
+- [The graph model](#the-graph-model)
+- [Commands](#commands)
+- [Export formats](#export-formats)
+- [Architecture rules](#architecture-rules)
+- [Agent access (MCP)](#agent-access-mcp)
+- [Search](#search)
+- [Documents and text](#documents-and-text)
+- [Model extraction](#model-extraction-optional)
+- [Use as a library](#use-as-a-library)
+- [Security](#security)
+- [How it works](#how-it-works)
+- [Project status](#project-status)
 
-Not published to npm yet. From a clone (Node 20.9 or newer; about 120 MB installed):
+## Why this exists
+
+A dependency graph answers "what imports what". Real questions are harder: *what breaks if I change this file, are these two layers allowed to talk, which cycle only exists in types, can an agent look this up without reading the whole repository?* Most tools answer one of these for one language and one viewer.
+
+`kg` builds one graph once and treats every output as an adapter over it. The graph is explicit about how sure it is, so a guess is never presented as a fact.
+
+## Design principles
+
+| Principle | What it means in practice |
+| --- | --- |
+| **Type-only imports stay separate from runtime imports.** | `import { type User, UserService } from './x'` becomes two relationships with different weights. Python imports under `if TYPE_CHECKING:` are handled the same way. A cycle that exists only in types is not reported as a runtime cycle. |
+| **Nothing is invented.** | A reference that cannot be resolved goes to a separate list with a reason (`kg report` shows it). It never becomes a guessed edge. |
+| **Evidence and confidence on every edge.** | Each relationship carries its source file, line and a confidence: `1.0` when resolved, `0.6` when inferred. Analyses can filter on it, and the lowest confidence on a path is reported. |
+| **Incremental and reproducible.** | `kg update` re-reads only files whose content hash changed and handles moves and deletes. The result equals a full build. |
+| **Independent exporters.** | Each format is its own adapter over the stored graph. None reads another's output, and each reports what its format could not represent. |
+| **Safe on repositories you do not trust.** | Secret files are never opened, secret-shaped text is redacted, output folders cannot be escaped, and nothing from the scanned repository reaches your terminal unfiltered. See [Security](#security). |
+
+## Quick start
+
+Requires Node 20.9 or newer. The package is not on npm yet, so install from a clone (about 120 MB installed):
 
 ```sh
+git clone https://github.com/Bonasnelson/Knowledge-Graph-Everything.git
+cd Knowledge-Graph-Everything
 npm ci && npm run build
-node dist/cli.js build /path/to/project
-node dist/cli.js report --root /path/to/project
-node dist/cli.js analyze cycles --root /path/to/project     # exit code 2 if there are cycles
-node dist/cli.js analyze layers --root /path/to/project     # exit code 2 if a layer rule is broken
+```
+
+Then point it at a project. The graph is written to `<project>/.kg/graph.db`.
+
+```sh
+node dist/cli.js build /path/to/project                          # scan, extract, resolve, validate, store
+node dist/cli.js report --root /path/to/project                  # counts, and what could not be resolved
+node dist/cli.js analyze cycles --root /path/to/project          # exit code 2 if there are import cycles
 node dist/cli.js analyze impact src/store.ts --root /path/to/project
 node dist/cli.js export obsidian --root /path/to/project --out ./vault
 ```
 
-### Search and agent access
+After the first build, `kg update` re-reads only what changed. Every command accepts `--json` for scripting.
+
+## Language support
+
+| Source | Entities | Relationships |
+| --- | --- | --- |
+| **TypeScript, JavaScript** | files, classes, interfaces, functions, methods, types, enums, variables | `imports`, `type-depends-on`, `extends`, `implements`, `calls`, `contains` |
+| **Python** | files, classes, functions, methods, variables | `imports` (with `TYPE_CHECKING` kept apart), `extends`, `calls`, `contains` |
+| **Go** | files, structs as classes, interfaces, types, functions, methods, exported variables | `imports`, `extends` (struct embedding), `calls`, `contains` |
+| **Markdown** | files and sections | `references` from links, wikilinks and inline code that names a path or identifier (identifier matches are heuristic), `contains` |
+| **JSON, YAML** | files, configuration properties, and the dependencies listed in `package.json` | `depends-on` for `package.json` dependency groups, `contains` |
+
+Details worth knowing:
+
+- **Python** calls are heuristic (confidence 0.6), with local shadowing filtered out.
+- **Go** packages are found through `go.mod`. An import links the importing file to the files that declare the names it uses, and calls are linked across files of one package and across imported packages. Interfaces are satisfied implicitly in Go, so no `implements` edges are drawn rather than guessing them.
+- **Go build tags.** A name declared in several files of one package is treated as a set of build-tag alternatives: each gets an edge, at confidence 0.6, because the compiler picks one and the constraint is not evaluated. A file marked `//go:build ignore` is left out of its package.
+- Other languages are planned, not built.
+
+## The graph model
+
+**Entities** are identified as `kind:relative/path#qualified.name`, so ids are stable across machines. Kinds: `project`, `directory`, `file`, `class`, `interface`, `function`, `method`, `type`, `enum`, `variable`, `external-module`, `dependency`, `config-property`, `section`, and, for [documents](#documents-and-text), `term`, `concept`, `person`, `organization` and `place`.
+
+**Relationships** have a type and a fixed weight. Weight describes how strong a kind of dependency is; confidence (above) describes how sure the extractor is. The two are kept apart on purpose.
+
+| Type | Weight | Meaning |
+| --- | ---: | --- |
+| `contains` | 1.0 | Structural: project, directory, file, symbol |
+| `imports` | 0.9 | Runtime import |
+| `extends` | 0.9 | Inheritance or embedding |
+| `depends-on` | 0.8 | Declared dependency (manifests and configuration) |
+| `implements` | 0.7 | Interface implementation |
+| `calls` | 0.7 | Function or method call |
+| `mentions` | 0.5 | A document mentions a term |
+| `references` | 0.3 | A document or comment refers to a file or symbol |
+| `relates-to` | 0.3 | Two terms share paragraphs |
+| `type-depends-on` | 0.1 | Type-only dependency, with no run-time effect |
+
+Runtime analyses follow `imports`, `extends`, `implements`, `depends-on` and `calls`. Type-only and structural edges are included only when you ask.
+
+A validation step runs before storage and rejects structurally impossible edges (for example, a `calls` edge between two files, or `contains` leaving a function), so a bug in an extractor fails loudly instead of corrupting the graph.
+
+## Commands
+
+| Command | Purpose |
+| --- | --- |
+| `kg build [root]` | Scan the project and rebuild the graph from scratch. |
+| `kg update [root]` | Re-read only files that changed. Same result as a full build. |
+| `kg report` | Counts of what the graph holds, and the unresolved references with reasons. |
+| `kg analyze cycles` | Find import cycles between files. Exit code `2` when any exist. `--include-dynamic` also counts `import()` edges. |
+| `kg analyze layers` | Check architecture rules from `kg.config.json`. Exit code `2` on violations. |
+| `kg analyze impact <entity>` | Everything that depends on a file or symbol, directly or indirectly, with depth and lowest confidence. `--include-types` also follows type-only edges. |
+| `kg analyze neighbors <entity>` | Entities directly connected to a file or symbol. |
+| `kg analyze hubs` | The most connected entities. |
+| `kg export <format>` | Write the graph in another format into a folder. |
+| `kg search <query>` | Find entities by words in their name, path or description. |
+| `kg embed` | Optional: make a vector per entity for `kg search --semantic`. |
+| `kg mcp [root]` | Serve the graph read-only to an AI agent over MCP. |
+
+Common options: `--root <dir>` (project folder, default `.`), `--db <file>` (database, default `<root>/.kg/graph.db`), `--json`. `kg build` and `kg update` also take `--allow-broad-root`, `--documents`, `--text`, and (build only) `--llm`.
+
+Exit codes: `0` success, `1` error, `2` findings (cycles or layer violations). That makes the analyses usable as CI gates:
 
 ```sh
-node dist/cli.js search "parse arguments" --root /path/to/project   # words in names, paths, descriptions; no model
-node dist/cli.js mcp /path/to/project                               # read-only MCP server on stdio
-node dist/cli.js embed --root /path/to/project                      # optional: vectors for search by meaning
-node dist/cli.js search "read user input" --semantic --root /path/to/project
+kg build . && kg analyze cycles && kg analyze layers
 ```
 
-`kg mcp` offers eight read-only tools to an AI agent: `search`, `get_entity`, `neighbors`, `impact`, `cycles`, `hubs`, `layers` and `report`. It never builds or writes, and it tells the agent that names and paths in results are data, not instructions. Example client entry: `{ "command": "node", "args": ["/path/to/dist/cli.js", "mcp", "/path/to/project"] }`.
+## Export formats
 
-`kg embed` is optional and needs the AgentDB package for its embedding model, which is not installed by default: run `npm install agentdb` first (it adds about 700 MB for the model runtime), and the first run then downloads about 90 MB. If the model cannot load, it stops instead of storing a stand-in. Only entity names, paths and descriptions are embedded, never file contents.
+`kg export <format> --root <project> --out <folder>`
 
-Exit codes: `0` success, `1` error, `2` findings (cycles or layer violations). Every command takes `--json`.
+| Format | Output | Typical use |
+| --- | --- | --- |
+| `json`, `jsonl` | Canonical graph | Scripts, pipelines, other tools |
+| `neo4j-cypher`, `neo4j-csv` | Cypher script, or CSV for `neo4j-admin import` | Neo4j |
+| `obsidian` | A vault of linked Markdown notes | Browsing and graph view in Obsidian |
+| `graphml`, `gexf` | XML graph files | yEd, Gephi, NetworkX |
+| `turtle`, `jsonld` | RDF | Semantic-web tooling |
+| `graphson` | TinkerPop JSON | Gremlin-compatible databases |
+| `dot`, `mermaid` | Dependency diagrams | Graphviz, Markdown documentation |
 
-### Documents and text
+Exports are written through a temporary file into a folder with a `.kg-export` manifest. Only files recorded there are ever replaced or deleted, and only if you have not edited them. `--safe-csv` prefixes CSV cells that a spreadsheet would read as formulas. Each adapter reports what its format could not represent.
 
-```sh
-node dist/cli.js build /path/to/notes --documents              # also read .txt, .pdf and .docx, and find terms in them and in markdown
-cat article.txt | node dist/cli.js build /path/to/notes --text # also read up to 5 MB from standard input as pasted-text.txt
+## Architecture rules
+
+Define layers in `kg.config.json` at the project root, and `kg analyze layers` reports every dependency that crosses a boundary you did not allow.
+
+```json
+{
+  "layers": [
+    { "name": "ui",     "paths": ["src/ui/**"],     "allow": ["domain"] },
+    { "name": "domain", "paths": ["src/domain/**"], "allow": ["data"] },
+    { "name": "data",   "paths": ["src/data/**"],   "allow": [] }
+  ]
+}
 ```
 
-Off by default, so a plain `kg build` gives the same graph as before. A document is a `file` entity with its headings as sections. Terms (capitalised names such as "Ada Lovelace", and words repeated three times or more) become `term` entities shared by every document, with `mentions` edges from the file or section and `relates-to` edges between terms that share at least two paragraphs. This is a local heuristic for English text: it needs no model or network, and it will miss and mislabel things. PDF reading needs the optional `pdfjs-dist` package and Node 22.13 or newer. A scanned PDF has no text and is kept as a file with a note (no OCR); a corrupt, encrypted or oversized file is skipped with its reason.
+A file belongs to the first layer whose globs match it, and a layer may always depend on itself. A violation names both files, the edge type and the source line. The same file can add `exclude` globs and lower the file-size and file-count limits; it can never remove the secret deny-list or raise a limit.
 
-### Model extraction (optional)
+## Agent access (MCP)
 
 ```sh
-export ANTHROPIC_API_KEY=...   # your own key; there is no option for it on purpose
+node dist/cli.js mcp /path/to/project
+```
+
+An MCP client entry looks like this:
+
+```json
+{ "command": "node", "args": ["/path/to/dist/cli.js", "mcp", "/path/to/project"] }
+```
+
+The server is read-only: it never builds or writes. It offers eight tools: `search`, `get_entity`, `neighbors`, `impact`, `cycles`, `hubs`, `layers` and `report`. Names and paths in results are marked as data, not instructions, so a hostile file name cannot steer the agent. Run `kg build` first.
+
+## Search
+
+`kg search "parse arguments" --root <project>` matches words in names, paths and descriptions. It needs no model and no network.
+
+For search by meaning, run `kg embed` once and then `kg search "read user input" --semantic`. This is optional and needs the AgentDB package for its embedding model, which is not installed by default: run `npm install agentdb` first (it adds about 700 MB for the model runtime), and the first run downloads about 90 MB. If the model cannot load, the command stops rather than storing a stand-in. Only entity names, paths and descriptions are embedded, never file contents.
+
+## Documents and text
+
+```sh
+kg build /path/to/notes --documents                 # also read .txt, .pdf and .docx, and find terms
+cat article.txt | kg build /path/to/notes --text    # also read up to 5 MB from standard input as pasted-text.txt
+```
+
+Off by default, so a plain `kg build` gives the same graph as before. A document is a `file` entity with its headings as sections. Terms (capitalised names such as "Ada Lovelace", and words repeated three or more times) become `term` entities shared by every document, with `mentions` edges from the file or section and `relates-to` edges between terms that share at least two paragraphs.
+
+This is a local heuristic for English text. It needs no model or network, and it will miss and mislabel things. PDF reading needs the optional `pdfjs-dist` package and Node 22.13 or newer. A scanned PDF has no text and is kept as a file with a note (no OCR). A corrupt, encrypted or oversized file is skipped with its reason.
+
+## Model extraction (optional)
+
+```sh
+export ANTHROPIC_API_KEY=...   # your own key; there is deliberately no command-line option for it
 npm install @anthropic-ai/sdk  # optional package, loaded only for --llm
-node dist/cli.js build /path/to/notes --documents --llm          # prints the cost estimate, sends nothing to extract, builds nothing
-node dist/cli.js build /path/to/notes --documents --llm --yes    # go ahead
+kg build /path/to/notes --documents --llm          # prints the cost estimate; sends nothing, builds nothing
+kg build /path/to/notes --documents --llm --yes    # go ahead
 ```
 
-A model reads each document in parts of about 60,000 characters and returns typed entities (person, organization, place, concept) and directed relations such as "founded by". An item is kept only if its name occurs in the part and at least one quoted passage is found in the text; line numbers come from where the quote is found, not from the model. Secrets are masked before anything is sent. The estimate is a range, because the model's output length is not known in advance. `kg build` only: `kg update` does not take `--llm`. The default model is `claude-opus-5-5` (`--llm-model <id>` changes it). If a document gets no usable answer, it falls back to the local extractor and the command says so. Documents are untrusted text: the model gets no tools and its answer is checked as data.
+A model reads each document in parts of about 60,000 characters and returns typed entities (person, organization, place, concept) and directed relations such as "founded by".
 
-## Status
+- An item is kept only if its name occurs in the part and at least one quoted passage is found in the text. Line numbers come from where the quote is found, not from the model.
+- Secrets are masked before anything is sent. Documents are untrusted: the model gets no tools and its answer is checked as data.
+- The estimate is a range, because the model's output length is not known in advance.
+- If a document gets no usable answer, it falls back to the local extractor and the command says so.
+- `kg build` only: `kg update` does not take `--llm`. The default model is `claude-opus-5-5`; `--llm-model <id>` changes it.
 
-Phases 1 to 3 are built and tested. Python and Go were checked against real repositories (click; cobra and gin), and the MCP server over stdio with the SDK's own client; no other MCP client has been tried. Not yet checked against real Neo4j, Obsidian, Gephi or TinkerPop. Design notes are kept outside the repository.
+## Use as a library
 
-MIT licence.
+The package exports the same pipeline the CLI uses.
+
+```ts
+import { buildGraph, openStore, readGraph, analyze, exportGraph } from 'knowledge-graph-everything';
+
+await buildGraph({ root: '/path/to/project' });
+
+const store = await openStore('/path/to/project/.kg/graph.db');
+const graph = await readGraph(store);
+await store.close();
+
+const cycles = analyze.cycles(graph);
+const affected = analyze.impact(graph, 'file:src/store.ts');
+await exportGraph(graph, 'graphml', './out');
+```
+
+Also exported: `updateGraph`, `searchGraph`, `checkLayers`, `summarize`, `embedGraph`, the `ADAPTERS` map, the entity and relationship types, and `buildFromFiles` for browser-safe, in-memory builds that touch no filesystem. The package is not published yet, so import from a local build until it is.
+
+## Security
+
+Knowledge Graph Everything reads source trees it did not write, and treats every scanned file, name and config file as untrusted input.
+
+- Secret files (`.env`, keys, certificates, credentials) are never opened, and a project config cannot remove that deny-list.
+- Secret-shaped text is redacted before anything is stored, printed or exported. This is pattern matching, not a guarantee.
+- Files, lines and scan sizes are capped, and a project config can only lower the caps.
+- The tool makes no network calls of its own. CI checks that build, update and two exports work with no network interface. The only exceptions are the features you turn on yourself: `--llm` and the first run of `kg embed`.
+- It never runs the code it scans, installs its dependencies, or executes its scripts.
+
+The full policy, what it does not protect against, and how to report a vulnerability are in [SECURITY.md](SECURITY.md).
+
+## How it works
+
+```
+scan  →  extract  →  resolve  →  validate  →  store  →  export / analyze / serve
+```
+
+1. **Scan** walks the project, honours ignore files, skips the secret deny-list, and hashes content.
+2. **Extract** reads each changed file with a per-language extractor (the TypeScript compiler API; tree-sitter for Python and Go) and produces entities and unresolved references with evidence.
+3. **Resolve** runs globally on every build, so a move or delete in one file corrects links in others. Imports, calls and inheritance are matched to entities; the rest is listed as unresolved with a reason.
+4. **Validate** checks structural rules before anything is written.
+5. **Store** keeps the graph in a SQLite file. `better-sqlite3` is used when it loads; otherwise the pure-JavaScript `sql.js` fallback runs with the same file format, atomic writes and a lock against concurrent writers.
+6. **Export, analyze and serve** work on the stored graph, never on the sources.
+
+## Project status
+
+The scan, extract, resolve, validate and store pipeline is built for TypeScript, JavaScript, Python, Go, Markdown, JSON and YAML, along with incremental update, twelve export formats, cycle, impact, neighbour, hub and layer analysis, search, the MCP server, and the optional document and model extraction. All of it is covered by automated tests that run on Linux and Windows with Node 20 and 22.
+
+Verified against real repositories: Python on [click](https://github.com/pallets/click), Go on [cobra](https://github.com/spf13/cobra) and [gin](https://github.com/gin-gonic/gin), and the MCP server over stdio with the MCP SDK's own client.
+
+Not yet verified against the real applications: Neo4j, Obsidian, Gephi and TinkerPop import, and MCP clients other than the SDK's. The exports are checked by independent parsers in the tests, not by those applications. Go support does not yet follow calls on values (`x.Method()`), `replace` directives or vendor directories.
+
+## Contributing and licence
+
+```sh
+npm ci
+npm run typecheck && npm test        # all tests
+npm run test:sqljs                   # store and build on the sql.js fallback
+```
+
+Issues and pull requests are welcome. Please keep changes small, add a test for any behaviour you change, and do not commit anything that looks like a secret; the tests build such strings at run time on purpose.
+
+Released under the [MIT licence](LICENSE).
