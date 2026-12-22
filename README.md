@@ -225,6 +225,8 @@ Drop files or a folder, or paste a long text, and see the graph. Everything runs
 
 At most 2,500 items are drawn (the best connected); search, analysis and export use all of them, and the page says how many are hidden. PDF reading uses pdf.js.
 
+Limits, checked before anything is read: 2,000 files, 200 MB in total, 1 MB per code file and 25 MB per document. A bigger pick is refused with a message that says so ("There are 2,100 files to read; the limit is 2,000. Pick a smaller folder."). On one Windows PC (generated data, not a benchmark), 100 five-page PDFs took 2.8 s, and a 700-file TypeScript folder with 15,428 items and 31,527 links took 3.6 s.
+
 ## Graph Studio (desktop app)
 
 A Windows program (Tauri 2, Rust) that shows the same screens as the web app, with native help where a browser is limited. It needs Rust (MSVC toolchain) and WebView2.
@@ -235,7 +237,7 @@ npx tauri build      # NSIS installer under src-tauri/target/release/bundle
 cargo test           # in apps/desktop/src-tauri: the native rules
 ```
 
-- **Folders**: "Choose a folder" opens the system dialog. Rust walks the folder (honouring `.gitignore`, skipping dependency and build folders, at most 5,000 files) and the page can read only files from that list.
+- **Folders**: "Choose a folder" opens the system dialog. Rust walks the folder (honouring `.gitignore`, skipping dependency and build folders, at most 5,000 files) and the page can read only files from that list. The page's own limit of 2,000 files still applies, so a folder of 2,001 to 5,000 files is listed and then refused with a message. Timings on one PC: 100 PDFs 1.6 s, 700 code files 3.0 s.
 - **Model key**: kept in the Windows credential store. The page and its worker never see it: model requests go to Rust, which allows only the two message paths of the API, adds the key and sends them.
 - **Export**: "Save to folder" unpacks the export into a new folder you choose (never over an existing one; paths that leave the folder are refused), or "Save as zip".
 - Text extraction and graph building are the same TypeScript as the web app. The installer is not signed, so Windows SmartScreen will warn.
