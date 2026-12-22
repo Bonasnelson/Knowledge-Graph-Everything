@@ -4,6 +4,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { AnalysisError, cycles, hubs, impact } from './analysis.js';
+import { affectedByChange, shortestPath, unusedCandidates } from './change.js';
 import type { Graph } from './contracts.js';
 import { loadConfigFile } from './config-file.js';
 import { checkLayers, parseLayers } from './layers.js';
@@ -189,6 +190,67 @@ export function createMcpServer(opts: McpOptions): McpServer {
           const aliases = await store.aliases();
           const found = await entityIdFor(g, store, id);
           return capped(impact(g, found, { includeTypes: include_types, maxDepth: max_depth, aliases }), CAP.items);
+        }),
+      ),
+  );
+
+  server.registerTool(
+    'path',
+    {
+      description:
+        'Why one file or symbol depends on another: the shortest chain of dependencies, each step with the line that creates it. Answers {"found": false} when there is none.',
+      inputSchema: {
+        from: idArg,
+        to: idArg,
+        include_types: z.boolean().default(false).describe('Also follow type-only dependencies'),
+      },
+      annotations: readOnly,
+    },
+    ({ from, to, include_types }) =>
+      reply(() =>
+        withGraph(async (g, store) => {
+          const aliases = await store.aliases();
+          const found = shortestPath(g, await entityIdFor(g, store, from), await entityIdFor(g, store, to), { includeTypes: include_types, aliases });
+          return found === null ? { found: false } : { found: true, ...found };
+        }),
+      ),
+  );
+
+  server.registerTool(
+    'changed',
+    {
+      description:
+        'What editing some files reaches: the files that depend on them, nearest first, and the test files among those. Give paths relative to the project root; this tool does not run git.',
+      inputSchema: {
+        files: z.array(z.string().min(1).max(500)).min(1).max(200).describe('Changed file paths relative to the project root'),
+        include_types: z.boolean().default(true).describe('Also follow type-only dependencies; a type change can break a dependant'),
+      },
+      annotations: readOnly,
+    },
+    ({ files, include_types }) =>
+      reply(() =>
+        withGraph((g) => {
+          const report = affectedByChange(g, files, { includeTypes: include_types });
+          return { changed: report.changed, unknown: report.unknown, affected: capped(report.affected, CAP.items), tests: capped(report.tests, CAP.items) };
+        }),
+      ),
+  );
+
+  server.registerTool(
+    'unused',
+    {
+      description:
+        'Code that looks unused: exported symbols and files nothing depends on. Candidates to look at, not to delete: dynamic imports, frameworks and public APIs leave no edge.',
+      inputSchema: {
+        include_types: z.boolean().default(false).describe('Also list exported interfaces and type aliases (many false alarms)'),
+      },
+      annotations: readOnly,
+    },
+    ({ include_types }) =>
+      reply(() =>
+        withGraph((g) => {
+          const report = unusedCandidates(g, { includeTypes: include_types });
+          return { symbols: capped(report.symbols, CAP.items), files: capped(report.files, CAP.items) };
         }),
       ),
   );

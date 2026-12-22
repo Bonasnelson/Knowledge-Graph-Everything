@@ -78,7 +78,19 @@ afterAll(async () => {
 describe('mcp server', () => {
   it('offers exactly the read-only tools', async () => {
     const { tools } = await main.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual(['cycles', 'get_entity', 'hubs', 'impact', 'layers', 'neighbors', 'report', 'search']);
+    expect(tools.map((t) => t.name).sort()).toEqual([
+      'changed',
+      'cycles',
+      'get_entity',
+      'hubs',
+      'impact',
+      'layers',
+      'neighbors',
+      'path',
+      'report',
+      'search',
+      'unused',
+    ]);
     for (const t of tools) expect(t.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
   });
 
@@ -164,6 +176,102 @@ describe('mcp server', () => {
     const r = await call(main, 'get_entity', { id: 'file:nope.ts' });
     expect(r.error).toBe(true);
     expect(r.text).toBe('No entity matches that id. Use search to find one.');
+  });
+});
+
+describe('mcp questions about a change', () => {
+  let c: Client;
+  beforeAll(async () => {
+    c = await connect(
+      await repo('change', {
+        'src/core.ts': 'export const core = 1;\n',
+        'src/mid.ts': "import { core } from './core';\nexport const mid = core;\n",
+        'src/top.ts': "import { mid } from './mid';\nexport const top = mid;\n",
+        'src/shape.ts': 'export interface Shape { n: number }\n',
+        'src/user.ts': "import type { Shape } from './shape';\nexport const u: Shape = { n: 1 };\n",
+        'src/orphan.ts': 'export function lonely() { return 1; }\n',
+        'test/top.test.ts': "import { top } from '../src/top';\nexport const t = top;\n",
+      }),
+    );
+  });
+  afterAll(async () => {
+    await c.close();
+  });
+
+  it('path: explains a dependency step by step, by id or by path', async () => {
+    const r = await call(c, 'path', { from: 'file:src/top.ts', to: 'src/core.ts' });
+    expect(r.error).toBe(false);
+    expect(r.data.found).toBe(true);
+    expect(r.data.steps.map((s: { from: string; to: string }) => [s.from, s.to])).toEqual([
+      ['file:src/top.ts', 'file:src/mid.ts'],
+      ['file:src/mid.ts', 'file:src/core.ts'],
+    ]);
+    expect(r.data.steps[0]).toMatchObject({ type: 'imports', sourceFile: 'src/top.ts', line: 1 });
+    expect(r.data.confidence).toBeGreaterThan(0);
+  });
+
+  it('path: says plainly when there is none, and only follows type-only edges when asked', async () => {
+    expect((await call(c, 'path', { from: 'file:src/core.ts', to: 'file:src/top.ts' })).data).toEqual({ found: false });
+    expect((await call(c, 'path', { from: 'file:src/user.ts', to: 'file:src/shape.ts' })).data).toEqual({ found: false });
+    const typed = await call(c, 'path', { from: 'file:src/user.ts', to: 'file:src/shape.ts', include_types: true });
+    expect(typed.data.found).toBe(true);
+    expect(typed.data.steps).toHaveLength(1);
+  });
+
+  it('path: refuses the same entity and unknown ids without echoing them', async () => {
+    const same = await call(c, 'path', { from: 'file:src/top.ts', to: 'src/top.ts' });
+    expect(same.error).toBe(true);
+    expect(same.text).toBe('from and to are the same entity');
+    const unknown = await call(c, 'path', { from: 'file:src/top.ts', to: 'file:secret-name.ts' });
+    expect(unknown.error).toBe(true);
+    expect(unknown.text).toBe('No entity matches that id. Use search to find one.');
+  });
+
+  it('changed: lists the dependants nearest first, and the tests among them', async () => {
+    const r = await call(c, 'changed', { files: ['src/core.ts'] });
+    expect(r.error).toBe(false);
+    expect(r.data.changed).toEqual(['file:src/core.ts']);
+    expect(r.data.affected.items.map((a: { id: string; depth: number }) => [a.id, a.depth])).toEqual([
+      ['file:src/mid.ts', 1],
+      ['file:src/top.ts', 2],
+      ['file:test/top.test.ts', 3],
+    ]);
+    expect(r.data.tests.items.map((t: { id: string }) => t.id)).toEqual(['file:test/top.test.ts']);
+    expect(r.data.unknown).toEqual([]);
+  });
+
+  it('changed: reports files that are not in the graph, and honours include_types', async () => {
+    const r = await call(c, 'changed', { files: ['src/shape.ts', 'src/missing.ts'] });
+    expect(r.data.unknown).toEqual(['src/missing.ts']);
+    expect(r.data.affected.items.map((a: { id: string }) => a.id)).toEqual(['file:src/user.ts']);
+    const runtime = await call(c, 'changed', { files: ['src/shape.ts'], include_types: false });
+    expect(runtime.data.affected.items).toEqual([]);
+  });
+
+  it('unused: lists candidates with a reason, and leaves out what is used', async () => {
+    const r = await call(c, 'unused', {});
+    expect(r.error).toBe(false);
+    const files = r.data.files.items.map((f: { id: string; reason: string }) => [f.id, f.reason]);
+    expect(files).toContainEqual(['file:src/orphan.ts', 'no-dependants']);
+    expect(files.map((f: string[]) => f[0])).not.toContain('file:src/core.ts');
+    expect(r.data.symbols.items.map((x: { id: string }) => x.id)).toContain('function:src/orphan.ts#lonely');
+    expect(r.data.symbols.items.map((x: { id: string }) => x.id)).not.toContain('variable:src/core.ts#core');
+  });
+
+  it('rejects bad arguments for the new tools', async () => {
+    for (const [name, args] of [
+      ['path', { from: '', to: 'file:src/a.ts' }],
+      ['path', { from: 'file:src/a.ts' }],
+      ['path', { from: 'x'.repeat(501), to: 'a' }],
+      ['changed', { files: [] }],
+      ['changed', { files: ['a'.repeat(501)] }],
+      ['changed', { files: Array.from({ length: 201 }, (_, i) => `f${i}.ts`) }],
+      ['changed', {}],
+      ['unused', { include_types: 'yes' }],
+    ] as const) {
+      const r = await call(c, name, args);
+      expect(r.error, `${name} ${JSON.stringify(args)}`).toBe(true);
+    }
   });
 });
 
