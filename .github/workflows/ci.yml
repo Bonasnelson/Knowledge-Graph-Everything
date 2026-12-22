@@ -52,3 +52,47 @@ jobs:
             node dist/cli.js export json --out "$RUNNER_TEMP/kg-json" &&
             node dist/cli.js export obsidian --out "$RUNNER_TEMP/kg-vault"
           '
+
+  web:
+    # Graph Studio in the browser: the page imports the engine from ../../src/core, so the root
+    # dependencies are installed too.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/ui/package-lock.json
+      - run: npm ci
+      - run: npm ci
+        working-directory: apps/ui
+      - run: npm run check
+        working-directory: apps/ui
+      - run: npm test
+        working-directory: apps/ui
+      - run: npm run build
+        working-directory: apps/ui
+
+  desktop:
+    # Graph Studio on Windows: the Rust tests, with the page built first because the Tauri build
+    # needs apps/ui/dist to exist. The installer itself is not built here (about 6 minutes).
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/ui/package-lock.json
+      - run: npm ci
+      - run: npm ci
+        working-directory: apps/ui
+      - run: npm run build:desktop
+        working-directory: apps/ui
+      - run: cargo test --locked
+        working-directory: apps/desktop/src-tauri
