@@ -475,7 +475,11 @@ export async function runCli(argv: string[], io: Io): Promise<number> {
       const update = async () => {
         const report = await updateGraph({ root, dbPath, user, allowBroadRoot: o.allowBroadRoot, documents: o.documents });
         // A save that changes nothing in the graph (an ignored file, the same content) stays quiet.
-        if (first || report.filesChanged + report.filesDeleted + report.filesMoved > 0) io.out(`${formatBuild('update', report)}\n`);
+        if (first) io.out(`${formatBuild('update', report)}\n`);
+        else if (report.filesChanged + report.filesDeleted + report.filesMoved > 0) {
+          // The skipped-file list and the warnings repeat the first report, so later updates say only what moved.
+          io.out(`Updated: ${report.filesChanged} changed, ${report.filesDeleted} deleted, ${report.filesMoved} moved. ${report.entities} entities, ${report.relationships} relationships, ${report.unresolved} unresolved.\n`);
+        }
         first = false;
       };
       io.out(`Watching ${safePrint(root)}. Press Ctrl+C to stop.\n`);

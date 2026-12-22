@@ -56,6 +56,9 @@ describe('kg watch', () => {
     await until(() => (w.io.out.match(/Updated/g) ?? []).length === 2);
     expect(await entities()).toBe(first + 3); // the file, b and f
     expect(w.io.out).toContain('Watching');
+    // the full report (with the list of skipped files) is for the first update; later ones are one line
+    expect(w.io.out.match(/Files:/g)).toHaveLength(1);
+    expect(w.io.out).toMatch(/^Updated: 1 changed, 0 deleted, 0 moved\. \d+ entities, \d+ relationships, \d+ unresolved\.$/m);
     expect(await w.stop()).toBe(0);
     expect(w.io.err).toBe('');
   });
