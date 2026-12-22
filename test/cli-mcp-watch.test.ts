@@ -99,8 +99,18 @@ describe('kg mcp --watch', () => {
     const s = await start();
     await search(s.client, 'alpha');
     const db = join(root, '.kg', 'graph.db');
-    await rm(db);
-    await mkdir(db); // a folder where the database should be: the next update cannot work
+    // A folder where the database should be: the next update cannot work. An update that is still finishing
+    // may write the file again between the two calls, so repeat until the folder is in place.
+    for (let i = 0; ; i++) {
+      await rm(db, { recursive: true, force: true });
+      try {
+        await mkdir(db);
+        break;
+      } catch (e) {
+        if (i > 50) throw e;
+        await sleep(30);
+      }
+    }
     await put('src/d.ts', 'export const epsilon = 5;\n');
     const end = Date.now() + 8000;
     while (!s.io.err.includes('Update failed') && Date.now() < end) await sleep(40);
