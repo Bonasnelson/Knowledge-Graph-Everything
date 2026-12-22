@@ -42,3 +42,6 @@ tmp/
 
 # Project documents stay local
 /docs/
+
+# Graph Studio build output
+apps/ui/dist/
