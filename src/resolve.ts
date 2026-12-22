@@ -808,7 +808,7 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
     } else if (form === 'code-name') {
       let matches: Entity[];
       if (ref.targetText.includes('.')) {
-        matches = [...byQualified.values()].map((m) => m.get(ref.targetText)).filter((e): e is Entity => e !== undefined);
+        matches = [...byQualified.values()].map((m) => m.get(ref.targetText)).filter((e): e is Entity => e !== undefined && (CODE_KINDS.includes(e.kind) || e.kind === 'method'));
       } else matches = codeByName.get(ref.targetText) ?? [];
       if (matches.length === 1) add(matches[0]!.id, CONFIDENCE.heuristic);
       else if (matches.length > 1) addUnresolved('references', ref, 'ambiguous');

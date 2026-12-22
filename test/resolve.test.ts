@@ -280,6 +280,29 @@ Use \`Service\` and \`Twin\` and \`Nothing\`.
   });
 });
 
+describe('markdown names that match a package dependency', () => {
+  // Bug caught: a dotted name in inline code (`sql.js`) matched the package.json dependency of that name, and a
+  // references edge from a section to a dependency fails validation, so the whole build was rejected.
+  const files = {
+    'package.json': '{ "name": "p", "dependencies": { "sql.js": "1.0.0" } }\n',
+    'src/svc.ts': 'export class Svc { run() {} }\n',
+    'README.md': '# R\nUses `sql.js` and `Svc.run`.\n',
+  };
+
+  it('does not link prose to a dependency, and the graph still validates', () => {
+    const { g } = build(files);
+    expect(g.relationships.filter((r) => r.relationship_type === 'references' && r.target_entity_id.startsWith('dependency:'))).toEqual([]);
+    expect(validateGraph(g).filter((p) => p.severity === 'error')).toEqual([]);
+  });
+
+  it('still links a dotted code name to the method it names, at heuristic confidence', () => {
+    const { g } = build(files);
+    const hit = g.relationships.filter((r) => r.relationship_type === 'references' && r.target_entity_id === 'method:src/svc.ts#Svc.run');
+    expect(hit).toHaveLength(1);
+    expect(hit[0]!.confidence).toBe(0.6);
+  });
+});
+
 describe('determinism and validity', () => {
   const files = {
     'a.ts': "import { b } from './b';\nimport z from 'zod';\nexport class A extends B {}\nimport { B } from './b';\nexport function r() { b(); }\n",
