@@ -1,0 +1,14 @@
+// The browser-safe surface: everything here runs without a disk, a database or any Node built-in.
+// The web and desktop apps import from this file; test/core-portable.test.ts keeps it that way.
+export { buildFromFiles, resolveAndValidate, projectNameOf } from './pipeline.js';
+export type { BuildFromFilesOptions, BuildFromFilesResult } from './pipeline.js';
+export { exportGraph, ADAPTERS, FORMATS } from '../export/index.js';
+export { MemorySink } from '../export/sink.js';
+export { ExportError } from '../export/names.js';
+export { setPythonParser } from '../extract/python.js';
+export { searchGraph, tokenize, SearchError } from '../search.js';
+export * as analyze from '../analysis.js';
+export { sha256Hex } from './sha256.js';
+export type { Graph, ExportAdapter, ExportOptions, ExportReport, MemorySink as MemorySinkShape, Problem } from '../contracts.js';
+export type { Entity, Relationship, Unresolved, EntityKind, RelType } from '../schema.js';
+export type { ScanFile } from '../scan.js';
