@@ -44,8 +44,8 @@
     const g = new Graph({ multi: true, type: 'directed' });
     // Halos are drawn in pixels, so a small canvas (a phone) gets smaller ones.
     const k = Math.min(1, Math.max(0.7, Math.min(container.clientWidth, container.clientHeight) / 600));
-    // Hubs get a label: the best connected few, so the picture stays readable at any size.
-    const hubs = new Set([...v.nodes].sort((a, b) => b.degree - a.degree).slice(0, Math.min(24, Math.max(5, Math.round(v.nodes.length * 0.08)))).filter((n) => n.degree > 0).map((n) => n.id));
+    // Small graphs label every node; larger ones label the best connected few, so the picture stays readable.
+    const hubs = new Set([...v.nodes].sort((a, b) => b.degree - a.degree).slice(0, v.nodes.length <= 40 ? v.nodes.length : Math.min(24, Math.round(v.nodes.length * 0.08))).filter((n) => n.degree > 0).map((n) => n.id));
     v.nodes.forEach((n, i) => {
       const angle = i * 2.399963;
       const radius = Math.sqrt(i + 1) * 2;
@@ -75,7 +75,7 @@
     // No blur: nodes stay crisp so labels and edges read at any size.
     const halos = false;
     const s = new Sigma(g, container, {
-      settings: { renderEdgeLabels: false, labelDensity: 0.6, labelRenderedSizeThreshold: 0, minCameraRatio: 0.05, maxCameraRatio: 20 },
+      settings: { stagePadding: 48, renderEdgeLabels: false, labelDensity: 0.6, labelRenderedSizeThreshold: 0, minCameraRatio: 0.05, maxCameraRatio: 20 },
       // Sigma 4 reads the label and halo fields from the display data, so the per-node attributes are passed on here.
       nodeReducer: (node, _data, a, st) => {
         const font = { labelFont: a.labelFont as string, labelSize: a.labelSize as number };
