@@ -26,26 +26,27 @@ dialog .foot { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8
 .formats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .formats label {
   position: relative; display: grid; gap: 4px; align-content: start; padding: 12px 16px;
-  background: var(--bg); border: 1px solid var(--line); border-radius: 12px; cursor: pointer;
+  background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-ctl); cursor: pointer;
   transition: border-color var(--t) var(--ease), background var(--t) var(--ease);
 }
 .formats label:hover { border-color: var(--line-strong); background: var(--raised); }
 .formats label:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
 .formats label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .formats input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
-.formats strong { font-size: 15px; font-weight: 500; }
+.formats strong { font-family: var(--mono); font-size: 14px; font-weight: 500; }
 .formats .hint { font-size: 13px; line-height: 1.4; color: var(--ink-2); }
 
 .field { display: grid; gap: 8px; }
 .field input[type='password'], .field input[type='text'] {
   padding: 8px 12px; background: var(--bg); color: var(--ink);
-  border: 1px solid var(--line); border-radius: var(--r-ctl);
+  min-height: 36px; border: 1px solid var(--line-strong); border-radius: var(--r-ctl);
   transition: border-color var(--t) var(--ease);
 }
 .field input:hover:not(:disabled) { border-color: var(--line-strong); }
 .field input:focus-visible { border-color: var(--accent); outline-offset: 0; }
 .field input:disabled { opacity: 0.4; cursor: not-allowed; }
 .field .muted { font-size: 13px; }
+dialog .offer { font-size: 13px; line-height: 20px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 
 @media (max-width: 480px) {
   dialog { padding: 20px 16px; }

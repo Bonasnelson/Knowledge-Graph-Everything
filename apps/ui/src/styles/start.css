@@ -1,5 +1,5 @@
 /* start */
-.start { max-width: 720px; margin: 0 auto; padding: 64px 24px 80px; display: grid; gap: 24px; }
+.start { box-sizing: border-box; min-height: 100%; max-width: 720px; margin: 0 auto; padding: 48px 24px; display: grid; align-content: center; gap: 24px; }
 .start header { display: grid; gap: 12px; }
 .start h1 { font-size: 40px; line-height: 1.1; font-weight: 500; letter-spacing: -0.03em; }
 .start h1 em { font-family: var(--serif); font-style: italic; font-weight: 400; letter-spacing: 0; }
@@ -36,7 +36,7 @@
 .paste textarea:focus-visible { border-color: var(--accent); outline-offset: 0; }
 .paste textarea:disabled { opacity: 0.4; cursor: not-allowed; }
 
-.actions { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+.start .actions { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
 .privacy { font-size: 13px; color: var(--ink-2); }
 
 .busy {

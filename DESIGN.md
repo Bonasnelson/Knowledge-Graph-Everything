@@ -57,6 +57,7 @@ A survey instrument at night. Someone has a pile of documents or a repository an
 - **Chip:** 11 px mono, 4 px radius, hairline border. **Keycap:** same, with a thicker bottom edge.
 - **Card:** `--surface`, 1 px `--line`, 16 px radius.
 - **Stat:** 11 px mono label over a 28 px tabular number. Real numbers only; no sparklines, no icons.
+- **Ranked list:** the Analysis hubs may carry a thin 4 px bar per row, scaled to the largest value in that list. It compares rows to each other; it is not a trend and has no axis.
 - **Tabs:** segmented control, selected tab on `--raised` with a hairline.
 - **Dialog:** `--surface`, 24 px radius, scrim `rgba(0,0,0,.6)`.
 

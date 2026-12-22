@@ -23,6 +23,15 @@
   let problem = $state('');
   let timer: ReturnType<typeof setTimeout> | undefined;
 
+  /** Arrow keys, Home and End move between tabs, as in a tab list. */
+  function moveTab(e: KeyboardEvent) {
+    const i = tabs.findIndex(([id]) => id === tab);
+    const next = e.key === 'ArrowRight' ? (i + 1) % tabs.length : e.key === 'ArrowLeft' ? (i + tabs.length - 1) % tabs.length : e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : -1;
+    if (next < 0) return;
+    e.preventDefault();
+    tab = tabs[next]![0];
+    document.getElementById('tab-' + tab)?.focus();
+  }
   const tabs: [Tab, string][] = [['search', 'Search'], ['details', 'Details'], ['analysis', 'Analysis'], ['files', 'Files']];
   const say = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -103,12 +112,12 @@
 <svelte:window onkeydown={slash} />
 
 <aside class="side">
-  <div class="tabs" role="tablist">
+  <div class="tabs" role="tablist" tabindex="-1" onkeydown={moveTab}>
     {#each tabs as [id, label] (id)}
-      <button role="tab" aria-selected={tab === id} onclick={() => (tab = id)}>{label}</button>
+      <button role="tab" id="tab-{id}" aria-controls="pane" tabindex={tab === id ? 0 : -1} aria-selected={tab === id} onclick={() => (tab = id)}>{label}</button>
     {/each}
   </div>
-  <div class="pane" role="tabpanel">
+  <div class="pane" id="pane" role="tabpanel" aria-labelledby="tab-{tab}">
     {#if problem}<p class="error" role="alert">{problem}</p>{/if}
 
     {#if tab === 'search'}

@@ -78,16 +78,16 @@
 .hub .meter { display: block; height: 4px; border-radius: 2px; background: var(--raised); overflow: hidden; }
 .rows.pick li.hub:hover .meter { background: var(--surface); }
 .hub .meter i { display: block; height: 100%; border-radius: 2px; background: var(--ink-2); }
-.hub.top .bar i { background: var(--accent); }
+.hub.top .meter i { background: var(--accent); }
 
 /* --- details --- */
 .head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .head .title { flex: 1 0 100%; font-size: 20px; line-height: 1.25; font-weight: 500; color: var(--ink); overflow-wrap: anywhere; }
 .head .chip { flex: none; }
 .head .meta { font-family: var(--mono); font-size: 11px; color: var(--ink-3); overflow-wrap: anywhere; }
-.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
-.actions .btn { font-size: 13px; }
-.actions .link { font-size: 13px; }
+.pane .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.pane .actions .btn { font-size: 13px; }
+.pane .actions .link { font-size: 13px; }
 
 .nb { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--ink-3); }
 .nb .muted { font-family: var(--mono); font-size: 11px; color: var(--ink-3); }

@@ -81,7 +81,7 @@
     <h2 id="model-title">Improve the graph with a model</h2>
     <p class="muted">The model reads your documents and names the people, places, organisations and ideas, and how they relate. Each fact comes with a quote from your text. The text of the documents is sent to the model service; nothing else is.</p>
     {#if offer === undefined && !error}<p class="muted">Counting…</p>{/if}
-    {#if offer}<p>{offer.text}</p>{/if}
+    {#if offer}<p class="offer">{offer.text}</p>{/if}
     {#if offer && offer.chunks > 0}
       {#if keychain !== undefined && saved}
         <p class="field">

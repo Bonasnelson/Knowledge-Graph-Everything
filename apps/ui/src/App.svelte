@@ -102,7 +102,9 @@
         <dl class="stats">
           <div class="stat"><dt class="label">Items</dt><dd class="num">{loaded.summary.entities.toLocaleString('en-US')}</dd></div>
           <div class="stat"><dt class="label">Links</dt><dd class="num">{loaded.summary.relationships.toLocaleString('en-US')}</dd></div>
-          <div class="stat"><dt class="label">Drawn</dt><dd class="num">{loaded.view.nodes.length.toLocaleString('en-US')}</dd></div>
+          {#if loaded.view.nodes.length !== loaded.summary.entities}
+            <div class="stat"><dt class="label">Drawn</dt><dd class="num">{loaded.view.nodes.length.toLocaleString('en-US')}</dd></div>
+          {/if}
           <div class="stat"><dt class="label">Kinds</dt><dd class="num">{loaded.view.kinds.length.toLocaleString('en-US')}</dd></div>
           <div class="stat"><dt class="label">Skipped files</dt><dd class="num">{loaded.skipped.length.toLocaleString('en-US')}</dd></div>
         </dl>

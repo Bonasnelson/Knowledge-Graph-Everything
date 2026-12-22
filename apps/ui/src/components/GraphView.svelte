@@ -23,8 +23,10 @@
   const INK = '#ecece9';
   const LABEL = '#d4d4d0';
   const EDGE = 'rgba(255,255,255,0.10)';
-  const FADED = '#1c1d21';
-  const FADED_EDGE = 'rgba(255,255,255,0.04)';
+  const FADED = '#2a2c31';
+  const FADED_EDGE = 'rgba(255,255,255,0.06)';
+  // A solid plate behind each label keeps it readable where it crosses a node or an edge.
+  const PLATE = 'rgba(11,12,14,0.88)';
   const LABEL_FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
   function rgb(hex: string): [number, number, number] {
@@ -32,29 +34,20 @@
     return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
   }
   const rgba = (hex: string, a: number) => `rgba(${rgb(hex).join(',')},${a})`;
-  /** The kind colour pulled a little towards the accent, for neighbours of the selection. */
-  function tint(hex: string): string {
-    const a = rgb(hex);
-    const b = rgb(LIME);
-    return `rgb(${a.map((v, i) => Math.round(v * 0.5 + b[i]! * 0.5)).join(',')})`;
-  }
 
   // Start positions on a spiral, so the same graph always lays out the same way.
   function build(v: View): Graph {
     const g = new Graph({ multi: true, type: 'directed' });
-    // Halos are drawn in pixels, so a small canvas (a phone) gets smaller ones.
-    const k = Math.min(1, Math.max(0.7, Math.min(container.clientWidth, container.clientHeight) / 600));
     // Small graphs label every node; larger ones label the best connected few, so the picture stays readable.
     const hubs = new Set([...v.nodes].sort((a, b) => b.degree - a.degree).slice(0, v.nodes.length <= 40 ? v.nodes.length : Math.min(24, Math.round(v.nodes.length * 0.08))).filter((n) => n.degree > 0).map((n) => n.id));
+    // A phone-sized canvas gets smaller labels, so fewer of them run into each other.
+    const labelSize = container.clientWidth < 480 ? 11 : 13;
     v.nodes.forEach((n, i) => {
       const angle = i * 2.399963;
       const radius = Math.sqrt(i + 1) * 2;
       g.addNode(n.id, {
         x: Math.cos(angle) * radius, y: Math.sin(angle) * radius, size: n.size, label: n.label, color: n.color,
-        labelFont: LABEL_FONT, labelSize: 13, labelColor: LABEL, hub: hubs.has(n.id), tinted: tint(n.color),
-        // A soft halo in the kind colour; the blur grows with the degree.
-        backdropVisibility: 'visible', backdropArea: 'node', backdropPadding: 2, backdropCornerRadius: 24,
-        backdropColor: rgba(n.color, 0.1), backdropShadowColor: rgba(n.color, 0.55), backdropShadowBlur: (6 + Math.min(14, Math.sqrt(n.degree) * 3)) * k,
+        labelFont: LABEL_FONT, labelSize, labelColor: LABEL, hub: hubs.has(n.id),
       });
     });
     for (const e of v.edges) {
@@ -72,24 +65,20 @@
 
   $effect(() => {
     const g = build(view);
-    // No blur: nodes stay crisp so labels and edges read at any size.
-    const halos = false;
     const s = new Sigma(g, container, {
       settings: { stagePadding: 48, renderEdgeLabels: false, labelDensity: 0.6, labelRenderedSizeThreshold: 0, minCameraRatio: 0.05, maxCameraRatio: 20 },
       // Sigma 4 reads the label and halo fields from the display data, so the per-node attributes are passed on here.
       nodeReducer: (node, _data, a, st) => {
-        const font = { labelFont: a.labelFont as string, labelSize: a.labelSize as number };
+        const font = { labelFont: a.labelFont as string, labelSize: a.labelSize as number, labelBackgroundColor: PLATE, labelBackgroundPadding: 2 };
         const faded = { ...font, color: FADED, labelVisibility: 'hidden' as const, backdropVisibility: 'hidden' as const };
         const base = {
-          ...font, labelColor: a.labelColor as string, labelVisibility: a.hub || st.isHovered ? ('visible' as const) : ('hidden' as const),
-          backdropVisibility: halos ? ('visible' as const) : ('hidden' as const), backdropArea: 'node' as const, backdropPadding: a.backdropPadding as number, backdropCornerRadius: a.backdropCornerRadius as number,
-          backdropColor: a.backdropColor as string, backdropShadowColor: a.backdropShadowColor as string, backdropShadowBlur: a.backdropShadowBlur as number,
+          ...font, labelColor: a.labelColor as string, labelVisibility: a.hub || st.isHovered ? ('visible' as const) : ('hidden' as const), backdropVisibility: 'hidden' as const,
         };
         if (node === look.selected) {
-          return { ...base, zIndex: 2, backdropVisibility: 'visible', labelVisibility: 'visible', labelColor: INK, backdropColor: rgba(LIME, 0.08), backdropShadowColor: rgba(LIME, 0), backdropShadowBlur: 0, backdropPadding: 4, backdropBorderColor: LIME, backdropBorderWidth: 1.5 };
+          return { ...base, zIndex: 2, backdropVisibility: 'visible', backdropArea: 'node' as const, labelVisibility: 'visible', labelColor: INK, backdropColor: rgba(LIME, 0.08), backdropPadding: 4, backdropBorderColor: LIME, backdropBorderWidth: 1.5 };
         }
         if (look.dim) return look.highlight.has(node) ? { ...base, zIndex: 1, labelVisibility: 'visible' } : faded;
-        if (look.selected !== undefined) return look.near.has(node) ? { ...base, zIndex: 1, color: a.tinted as string } : faded;
+        if (look.selected !== undefined) return look.near.has(node) ? { ...base, zIndex: 1 } : faded;
         return base;
       },
       edgeReducer: (edge) => {

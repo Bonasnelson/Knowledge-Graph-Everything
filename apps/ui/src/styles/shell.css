@@ -11,13 +11,12 @@
 .bar .btn { padding: 4px 12px; font-size: 13px; line-height: 24px; }
 
 .main { display: grid; grid-template-columns: 1fr 380px; min-height: 0; }
-@media (max-width: 860px) { .main { grid-template-columns: 1fr; grid-template-rows: 55% 45%; } }
+@media (max-width: 860px) { .main { grid-template-columns: 1fr; grid-template-rows: 60% 40%; } }
 
 /* the graph on the left: canvas fills, the stat strip sits under it */
 .stage { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; min-width: 0; background: var(--bg); }
 .view {
   position: relative; min-height: 0; overflow: hidden;
-  /* the one soft wash, behind the graph only */
   background: var(--bg);
 }
 .canvas { position: absolute; inset: 0; }
@@ -54,6 +53,7 @@
 .side { display: grid; grid-template-rows: auto 1fr; border-left: 1px solid var(--line); background: var(--surface); min-height: 0; min-width: 0; }
 @media (max-width: 860px) { .side { border-left: 0; border-top: 1px solid var(--line); } }
 @media (max-width: 480px) {
-  .stats { grid-template-columns: repeat(3, 1fr); }
-  .stat:last-child { grid-column: span 2; }
+  .stats { grid-template-columns: repeat(2, 1fr); }
+  .stat:last-child:nth-child(odd) { grid-column: span 2; }
+  .legend { max-height: 30%; }
 }

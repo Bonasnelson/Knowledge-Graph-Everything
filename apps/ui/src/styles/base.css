@@ -21,6 +21,8 @@ progress { width: 100%; height: 8px; accent-color: var(--accent); }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 500; }
 .btn.primary:hover:not(:disabled) { background: #d6ff4a; border-color: #d6ff4a; }
 .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+/* a disabled primary button stays legible: a plain raised plate, not a faded lime one */
+.btn.primary:disabled { opacity: 1; background: var(--raised); border-color: var(--line-strong); color: var(--ink-2); }
 
 .link { background: none; border: 0; padding: 0; color: var(--accent); text-align: left; }
 .link:hover { text-decoration: underline; }
