@@ -3,7 +3,7 @@ import { NODE_BUILTINS } from './core/builtins.js';
 import picomatch from 'picomatch';
 import ts from 'typescript';
 import type { Graph, RawRef } from './contracts.js';
-import { dirId, entityId, externalId, normalizePath, parseEntityId, projectId, relationshipId } from './ids.js';
+import { dirId, entityId, externalId, normalizePath, parseEntityId, projectId, relationshipId, termId } from './ids.js';
 import { safePrint } from './redact.js';
 import { createPythonIndex, PYTHON_BUILTIN_CLASSES, type PyTarget } from './resolve-python.js';
 import { CONFIDENCE, REL_WEIGHTS, type Entity, type RelType, type Relationship, type Unresolved } from './schema.js';
@@ -204,6 +204,8 @@ interface EdgeAcc {
   line: number | undefined;
   evidence: string | undefined;
   lines: Set<number>;
+  /** Sum of the refs' counts: mentions and relates-to only. */
+  count: number;
   specifiers: string[];
   forms: Set<string>;
   groups: Set<string>;
@@ -330,6 +332,7 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
         line: ref.line,
         evidence: ref.evidence,
         lines: new Set(),
+        count: 0,
         specifiers: [],
         forms: new Set(),
         groups: new Set(),
@@ -339,6 +342,7 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
       edges.set(key, e);
     }
     for (const l of lines) e.lines.add(l);
+    if (type === 'mentions' || type === 'relates-to') e.count += typeof ref.metadata.count === 'number' && ref.metadata.count > 0 ? Math.floor(ref.metadata.count) : 1;
     if (ref.line !== undefined && (e.line === undefined || ref.line < e.line)) {
       e.line = ref.line;
       e.evidence = ref.evidence;
@@ -693,6 +697,51 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
     }
   }
 
+  // ---- Document terms ---------------------------------------------------------------------------
+  // Terms are global: one entity per key, however many documents mention it. The extractors only emit refs.
+  const termTally = new Map<string, { names: Map<string, number> }>();
+  for (const ref of refs) {
+    if (ref.type !== 'mentions') continue;
+    const src = byId.get(ref.sourceId);
+    if (!src || (src.kind !== 'file' && src.kind !== 'section') || ref.targetText === '') {
+      dropped.noSource++;
+      continue;
+    }
+    let t = termTally.get(ref.targetText);
+    if (!t) termTally.set(ref.targetText, (t = { names: new Map() }));
+    const name = safePrint(typeof ref.metadata.term === 'string' ? ref.metadata.term : ref.targetText).slice(0, 200);
+    const n = typeof ref.metadata.count === 'number' && ref.metadata.count > 0 ? Math.floor(ref.metadata.count) : 1;
+    t.names.set(name, (t.names.get(name) ?? 0) + n);
+  }
+  const terms = new Map<string, Entity>();
+  for (const [key, t] of [...termTally.entries()].sort((a, b) => cmp(a[0], b[0]))) {
+    // The spelling used most often; on a tie the one that sorts first.
+    const name = [...t.names.entries()].sort((a, b) => b[1] - a[1] || cmp(a[0], b[0]))[0]![0];
+    terms.set(termId(key), { id: termId(key), name, kind: 'term', metadata: { key } });
+  }
+  for (const ref of refs) {
+    if (ref.type !== 'mentions') continue;
+    const src = byId.get(ref.sourceId);
+    if (src && (src.kind === 'file' || src.kind === 'section') && terms.has(termId(ref.targetText))) {
+      addEdge('mentions', ref.sourceId, termId(ref.targetText), CONFIDENCE.heuristic, ref);
+    }
+  }
+  // A relates-to edge spans documents. The earliest document (by path, then line) is its provenance, and the
+  // later ones only add to the count, so the result does not depend on the order the files came in.
+  const relatesRefs = refs
+    .filter((r) => r.type === 'relates-to')
+    .map((r) => ({ r, from: r.sourceId, to: termId(r.targetText), file: typeof r.metadata.file === 'string' ? r.metadata.file : '' }))
+    .sort((a, b) => cmp(a.file, b.file) || (a.r.line ?? 0) - (b.r.line ?? 0));
+  for (const { r, from, to, file } of relatesRefs) {
+    if (!terms.has(from) || !terms.has(to)) addUnresolved('relates-to', r, 'term-not-found');
+    else if (from === to) dropped.noSource++;
+    else {
+      const [a, b] = from < to ? [from, to] : [to, from];
+      const seen = edges.has(`relates-to|${a}|${b}`);
+      addEdge('relates-to', a, b, CONFIDENCE.heuristic, seen ? { ...r, line: undefined } : r, file !== '' && byId.has(entityId('file', file)) ? { file } : {});
+    }
+  }
+
   // ---- project, directories and containment ---------------------------------------------------
   const project: Entity = { id: projectId(input.projectName), name: input.projectName, kind: 'project', metadata: {} };
   const dirs = new Map<string, Entity>();
@@ -751,12 +800,17 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
       rel.metadata.forms = [...e.forms].sort();
       if (e.allDynamic && e.hasValueOrStatic) rel.metadata.dynamic = true;
     }
+    if (e.type === 'mentions') rel.metadata.count = e.count;
+    if (e.type === 'relates-to') {
+      rel.metadata.predicate = 'co-occurs';
+      rel.metadata.count = e.count;
+    }
     if (e.groups.size > 0) rel.metadata.groups = [...e.groups].sort();
     if (e.type === 'references' && e.forms.size > 0) rel.metadata.forms = [...e.forms].sort();
     relationships.push(rel);
   }
 
-  const entities = [project, ...dirs.values(), ...byId.values(), ...externals.values()].sort((a, b) => cmp(a.id, b.id));
+  const entities = [project, ...dirs.values(), ...byId.values(), ...terms.values(), ...externals.values()].sort((a, b) => cmp(a.id, b.id));
   relationships.sort(
     (a, b) => cmp(a.relationship_type, b.relationship_type) || cmp(a.source_entity_id, b.source_entity_id) || cmp(a.target_entity_id, b.target_entity_id) || cmp(a.id, b.id),
   );

@@ -305,7 +305,7 @@ export function extractDocument(file: ScanFile): Extraction {
       targetText: r.b,
       line: r.line,
       evidence: evidenceOf(rawLine.get(r.line) ?? ''),
-      metadata: { predicate: 'co-occurs', count: r.count, heuristic: true },
+      metadata: { predicate: 'co-occurs', count: r.count, heuristic: true, file: file.path },
     });
   }
   return { entities: base.entities, refs };

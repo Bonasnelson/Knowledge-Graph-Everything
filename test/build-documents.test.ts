@@ -7,6 +7,7 @@ import { openStore } from '../src/store.js';
 import { buildFromFiles } from '../src/core/pipeline.js';
 import { extractFile } from '../src/extract/index.js';
 import type { ScanFile } from '../src/scan.js';
+import { termId } from '../src/ids.js';
 import { makeZip } from './support/zip.js';
 
 let base: string;
@@ -95,6 +96,21 @@ describe('buildGraph with documents', () => {
     expect((await updateGraph({ root, documents: true })).filesChanged).toBe(1);
     expect((await updateGraph({ root, documents: true })).filesChanged).toBe(0);
     expect((await updateGraph({ root })).filesChanged).toBe(1);
+  });
+
+  it('stores one term for a name two documents share, with a mention from each', async () => {
+    const t = 'Ada Lovelace met Charles Babbage.\n\nAda Lovelace wrote to Charles Babbage.\n';
+    await put('a.txt', t);
+    await put('b.txt', t);
+    await buildGraph({ root, documents: true });
+    const s = await openStore(dbOf());
+    try {
+      expect((await s.entities({ kind: 'term' })).map((e) => e.name).sort()).toEqual(['Ada Lovelace', 'Charles Babbage']);
+      const m = (await s.relationships()).filter((r) => r.relationship_type === 'mentions' && r.target_entity_id === termId('ada lovelace'));
+      expect(m.map((r) => r.source_entity_id).sort()).toEqual(['file:a.txt', 'file:b.txt']);
+    } finally {
+      await s.close();
+    }
   });
 
   it('skips a corrupt document with a reason and keeps building', async () => {
