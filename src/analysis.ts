@@ -39,6 +39,11 @@ const SCOPE_TYPES: Record<CycleScope, readonly RelType[]> = {
  * Cycles between files. Symbol-level edges (calls, extends) are lifted onto the files that hold them;
  * an edge inside one file is not a cycle. Entities without a file (external modules, the project) are ignored.
  */
+/** The file an entity lives in. An external module is outside the repo, whatever path it carries. */
+function repoFile(e: Entity | undefined): string | undefined {
+  return e === undefined || e.kind === 'external-module' ? undefined : e.file_path;
+}
+
 export function cycles(graph: Graph, opts: CycleOptions = {}): Cycle[] {
   const types = new Set<RelType>(SCOPE_TYPES[opts.scope ?? 'runtime']);
   const byId = new Map(graph.entities.map((e) => [e.id, e]));
@@ -50,11 +55,12 @@ export function cycles(graph: Graph, opts: CycleOptions = {}): Cycle[] {
   for (const r of graph.relationships) {
     if (!types.has(r.relationship_type)) continue;
     if (r.relationship_type === 'imports' && r.metadata.dynamic === true && !opts.includeDynamic) continue;
-    const s = byId.get(r.source_entity_id)?.file_path;
-    const t = byId.get(r.target_entity_id)?.file_path;
+    const s = repoFile(byId.get(r.source_entity_id));
+    const t = repoFile(byId.get(r.target_entity_id));
     if (s === undefined || t === undefined) continue;
     if (s === t) {
-      if (r.source_entity_id === r.target_entity_id) selfLoops.add(s);
+      // Only a file importing itself. A function calling itself is recursion, not a dependency cycle.
+      if (r.source_entity_id === r.target_entity_id && byId.get(r.source_entity_id)?.kind === 'file') selfLoops.add(s);
       continue;
     }
     if (!adj.has(s)) adj.set(s, new Set());

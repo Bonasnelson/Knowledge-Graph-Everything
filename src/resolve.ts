@@ -358,10 +358,8 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
         id,
         name,
         kind: 'external-module',
-        file_path: fileOf(ref.sourceId),
-        line_start: ref.line,
-        line_end: ref.line,
-        metadata: { builtin, evidence: ref.evidence },
+        // No file or line: a package is not a place in this repo. Importers record where they use it, on their edges.
+        metadata: { builtin },
       });
     }
     return id;

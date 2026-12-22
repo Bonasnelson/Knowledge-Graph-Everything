@@ -88,7 +88,13 @@ describe('imports', () => {
     const ext = g.entities.filter((e) => e.kind === 'external-module').map((e) => e.id).sort();
     expect(ext).toEqual(['external-module:@scope/pkg', 'external-module:node:fs', 'external-module:node:fs/promises', 'external-module:node:path', 'external-module:zod']);
     const zod = g.entities.find((e) => e.id === 'external-module:zod')!;
-    expect(zod).toMatchObject({ name: 'zod', file_path: 'a.ts', line_start: 1 });
+    // A package is not a place in the repo. Giving it the first importer's path made every analysis treat it as part of that file.
+    expect(zod).toMatchObject({ name: 'zod', metadata: { builtin: false } });
+    expect(zod.file_path).toBeUndefined();
+    expect(zod.line_start).toBeUndefined();
+    // Where the import happens is recorded on the edge instead.
+    const edge = g.relationships.find((r) => r.target_entity_id === 'external-module:zod')!;
+    expect(edge).toMatchObject({ source_entity_id: 'file:a.ts', line_number: 1 });
     expect(edges(g, 'imports')).toHaveLength(5);
   });
 

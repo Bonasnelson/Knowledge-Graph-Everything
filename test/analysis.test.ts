@@ -33,6 +33,19 @@ const A = 'file:a.ts', B = 'file:b.ts', C = 'file:c.ts', D = 'file:d.ts';
 const files = (...p: string[]) => p.map(file);
 
 describe('cycles', () => {
+  it('does not report a recursive function as a cycle', () => {
+    const f = sym('a.ts', 'walk');
+    const g = graph([file('a.ts'), f], [rel('calls', f.id, f.id)]);
+    expect(cycles(g, { scope: 'all' })).toEqual([]);
+  });
+
+  it('does not build a cycle through an external module, even one that wrongly carries a file path', () => {
+    // Real bug: the resolver once gave `node:crypto` the path of its first importer, so b.ts -> crypto "was" a.ts -> a.ts imports b.ts.
+    const crypto: Entity = { ...ext('node:crypto'), file_path: 'a.ts' };
+    const g = graph([...files('a.ts', 'b.ts'), crypto], [rel('imports', A, B), rel('imports', B, 'external-module:node:crypto')]);
+    expect(cycles(g)).toEqual([]);
+  });
+
   it('finds a cycle made of value imports and reports one witness path', () => {
     const g = graph(files('a.ts', 'b.ts', 'c.ts', 'd.ts'), [rel('imports', A, B), rel('imports', B, C), rel('imports', C, A), rel('imports', D, A)]);
     const found = cycles(g);

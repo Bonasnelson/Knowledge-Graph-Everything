@@ -234,4 +234,10 @@ describe('safety', () => {
     const bad = (await dump(dbOf())).entities.find((e) => e.id === 'file:bad.json');
     expect(bad!.metadata.syntaxErrors).toBeGreaterThan(0);
   });
+
+  it('refuses a project folder that does not exist and creates nothing there', async () => {
+    const missing = join(base, 'typo');
+    await expect(buildGraph({ root: missing })).rejects.toThrow(/does not exist/);
+    await expect(readdir(missing)).rejects.toThrow();
+  });
 });

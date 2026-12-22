@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, open, readFile, rm } from 'node:fs/promises';
+import { mkdir, open, readFile, rm, stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { resolveConfig, type UserConfig } from './config.js';
 import type { FileRecord, Problem, RunRecord } from './contracts.js';
@@ -130,6 +130,8 @@ function moveAliases(oldIds: string[], newEntities: Entity[]): Record<string, st
 
 async function run(opts: BuildOptions, force: boolean): Promise<BuildReport> {
   const root = resolve(opts.root);
+  // Without this a typo in the path would silently create `<typo>/.kg` and report an empty graph.
+  if (!(await stat(root).then((s) => s.isDirectory(), () => false))) throw new Error(`The project folder does not exist or is not a folder: ${safePrint(root)}`);
   const config = resolveConfig(root, opts.user);
   const dbPath = opts.dbPath ?? join(root, '.kg', 'graph.db');
   const release = await acquireLock(join(dirname(dbPath), 'lock'));
