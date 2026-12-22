@@ -2,16 +2,15 @@ import { createHash } from 'node:crypto';
 import { mkdir, open, readFile, rm, stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { resolveConfig, type UserConfig } from './config.js';
+import { projectNameOf, resolveAndValidate } from './core/pipeline.js';
 import type { FileRecord, Problem, RunRecord } from './contracts.js';
 import type { Entity } from './schema.js';
 import { parseEntityId } from './ids.js';
 import { extractFile } from './extract/index.js';
 import { initPython } from './extract/python-node.js';
 import { safePrint } from './redact.js';
-import { deriveResolverConfig, resolveGraph } from './resolve.js';
 import { scan, type SkipReason } from './scan.js';
 import { openStore } from './store.js';
-import { validateGraph } from './validate.js';
 
 /** Bump when an extractor or the resolver changes what it produces, so stored raw records are re-extracted. */
 const EXTRACTOR_VERSION = '1';
@@ -102,18 +101,6 @@ function skipKey(limits: unknown): string {
   return createHash('sha256').update(EXTRACTOR_VERSION).update(JSON.stringify(limits)).digest('hex').slice(0, 16);
 }
 
-async function projectNameOf(root: string, rootPackageJson: string | undefined): Promise<string> {
-  if (rootPackageJson !== undefined) {
-    try {
-      const name = (JSON.parse(rootPackageJson) as { name?: unknown }).name;
-      if (typeof name === 'string' && name.trim() !== '') return safePrint(name.trim());
-    } catch {
-      // fall back to the folder name
-    }
-  }
-  return safePrint(basename(root)) || 'project';
-}
-
 /** Match old entities to new ones by kind and qualified name, so a moved file's symbols keep an alias. */
 function moveAliases(oldIds: string[], newEntities: Entity[]): Record<string, string> {
   const key = (id: string): string => {
@@ -191,14 +178,8 @@ async function run(opts: BuildOptions, force: boolean): Promise<BuildReport> {
 
         const raw = await store.rawRecords();
         const rootPkg = scanned.files.find((f) => f.path === 'package.json')?.content;
-        const projectName = await projectNameOf(root, rootPkg);
-        const { graph } = resolveGraph({
-          projectName,
-          entities: raw.entities,
-          refs: raw.refs,
-          config: deriveResolverConfig(scanned.files),
-        });
-        const problems = validateGraph(graph);
+        const projectName = projectNameOf(rootPkg, basename(root));
+        const { graph, problems } = resolveAndValidate({ projectName, files: scanned.files, entities: raw.entities, refs: raw.refs });
         const errors = problems.filter((p) => p.severity === 'error');
         if (errors.length > 0) {
           throw new BuildError('invalid-graph', `graph failed validation (${errors.length} errors)`, errors);
