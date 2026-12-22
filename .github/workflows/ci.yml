@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: [20, 22]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      # The same store and build tests on the pure-JS SQLite fallback, for machines where the native module does not load.
+      - run: npm run test:sqljs
+      - run: npm run build
+      # The tool analysing itself: a runtime import cycle in src/ fails the job (exit code 2).
+      - run: node dist/cli.js build .
+      - run: node dist/cli.js analyze cycles
+      - run: node dist/cli.js report
+
+  offline:
+    # Decision 5 asks for proof that build, update and export need no network.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Build, update and export with no network interface
+        run: |
+          sudo unshare -n -- env "PATH=$PATH" sh -c '
+            node dist/cli.js build . &&
+            node dist/cli.js update . &&
+            node dist/cli.js export json --out "$RUNNER_TEMP/kg-json" &&
+            node dist/cli.js export obsidian --out "$RUNNER_TEMP/kg-vault"
+          '

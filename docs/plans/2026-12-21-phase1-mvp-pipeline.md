@@ -69,10 +69,11 @@ Rules for every task: tests build secrets and hostile names at run time in a tem
   Files: src/cli.ts, src/index.ts, src/report.ts, test/cli.test.ts
   Test: end-to-end on a temp fixture: build, update, analyze cycles (exit 2), export; `--json` output parses; terminal control characters stripped
   Verify: `npm run build && npx vitest run test/cli.test.ts` -> passed
-- [ ] 14. Docs, CI and real-repo run: README, docs/usage.md, SECURITY.md, CI (Windows and Linux), run on this repo and one pinned public TS repo, record counts and the independent check.
+- [x] 14. Docs, CI and real-repo run: README, docs/usage.md, SECURITY.md, CI (Windows and Linux), run on this repo and one pinned public TS repo, record counts and the independent check.
   Files: README.md, docs/usage.md, docs/validation.md, .github/workflows/ci.yml
   Test: none: docs; the run is recorded in docs/validation.md
   Verify: `npm run build && npm test && node dist/cli.js build .` -> counts printed
+  Done: 2026-12-21. README, docs/usage.md, SECURITY.md, docs/validation.md and .github/workflows/ci.yml written (Windows and Linux, Node 20 and 22, plus a Linux job with the network namespace removed). Real-repo run: sindresorhus/ky at 1feef4d, 588 entities and 1,127 relationships, all 340 import edges checked against the source with 0 problems, recall 185 of 185 real file pairs. NOT verified: the CI workflow has not run (it needs GitHub); Neo4j and Obsidian imports; `npm link`/`npx`.
 
 ## Review focus
 - Empty repo, no TS files -> clean report; task 8.

@@ -1,4 +1,4 @@
-Status: Gate 1 approved 2026-12-21. Next: Gate 2, product direction (MVP, V1, V2, Future).
+Status: Phase 1 built and tested (plan tasks 1-14 done, 2026-12-21). See docs/validation.md for what was and was not verified. Next: Neo4j and Obsidian checks, npm release decisions, Phase 2 formats.
 
 # Knowledge Graph Everything: project vision
 
