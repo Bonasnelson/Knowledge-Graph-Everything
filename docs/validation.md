@@ -4,7 +4,7 @@ What was checked, how, and what was not. All numbers below come from runs on 202
 
 ## Automated tests
 
-`npm test`: 230 tests in 21 files, all passing. `npm run test:sqljs` runs the store and build tests on the pure-JS SQLite fallback: 28 passing. `npm run typecheck` exits 0. Tests use handmade fixture repositories with hand-written expected values: value, type-only and mixed imports, cycles, moves, deletes, crash recovery, hostile names and text in every export format.
+`npm test`: 268 tests in 25 files, all passing. `npm run test:sqljs` runs the store and build tests on the pure-JS SQLite fallback: 28 passing. `npm run typecheck` exits 0. Tests use handmade fixture repositories with hand-written expected values: value, type-only and mixed imports, cycles, moves, deletes, crash recovery, hostile names and text in every export format.
 
 ## Run on this repository
 
@@ -32,10 +32,25 @@ This checks file-level imports and type-only separation. It does not check `call
 
 GitHub Actions run 50966098197 on commit `8088239`: all five jobs passed. `test` on ubuntu and windows with Node 20 and 22 (typecheck, `npm test`, `npm run test:sqljs`, build, then `kg build .`, `kg analyze cycles` and `kg report` on this repository). `offline` on ubuntu ran `build`, `update`, `export json` and `export obsidian` under `unshare -n` (no network interface) and succeeded, so those commands need no network.
 
+## Phase 2 formats
+
+Each format is parsed back by an independent library in the tests (dev dependencies only), and its test file was checked by breaking the exporter on purpose and seeing the tests fail.
+
+| Format | Parsed by | Real run on this repository |
+|---|---|---|
+| GraphML, GEXF | `@xmldom/xmldom`, failing on any warning or error | 646 nodes and 1,219 edges in both files, no parser messages |
+| DOT | Graphviz through `@viz-js/viz` (laid out, JSON read back) | 122 files, 277 edges |
+| Mermaid | `mermaid.parse`, plus a strict line grammar because the public API returns no structure | parsed as a flowchart |
+| Turtle, JSON-LD | `n3`, and `jsonld` expanded to N-Quads then read by `n3` | 21,908 triples in each, the sets are equal |
+| GraphSON | JSON per line; outgoing and incoming edges checked against each other | 720 vertices, 1,391 edges each way |
+
+Hostile text (markup, quotes, Cypher, line separators, NUL, an unpaired surrogate) is part of every test graph. Characters a format cannot hold are replaced and counted in the export notes.
+
 ## Not verified
 
 - Neo4j has not been installed here: the Cypher and CSV exports were never imported into a database. Tests parse the output with their own tokenizer and CSV reader.
 - The Obsidian vault was never opened in Obsidian. Tests re-parse frontmatter and check every wikilink points to a note that exists.
 - The `kg` command through `npm link` or `npx`; only `node dist/cli.js` was run.
 - Behaviour on repositories over about 1,000 files, and on macOS.
+- GraphML and GEXF were not opened in Gephi, yEd or another tool; DOT and Mermaid were laid out or parsed but a Mermaid diagram was not rendered; Turtle, JSON-LD and GraphSON were not loaded into a triple store or TinkerPop.
 - The native `better-sqlite3` was used on this Windows machine; the sql.js fallback is covered by tests only.

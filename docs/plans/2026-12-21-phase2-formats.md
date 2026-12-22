@@ -19,5 +19,6 @@ Scope from `docs/planning/implementation-roadmap.md`: GraphML, GEXF, DOT, Mermai
   Done: 9 tests (n3 parses the Turtle into hand-written triples; the jsonld processor expands the JSON-LD into the same set); 4 mutation checks red; real run on this repo: both files give 21,908 triples and the sets are equal. Not run: loading into a triple store.
 - [x] 18. GraphSON 3.0 (adjacency-list lines). Test: typed values, outE/inE consistent with the graph. Not loaded into TinkerPop.
   Done: 7 tests (typed Int64 and Double values, outE and inE agree on id and ends, hostile text, determinism); 4 mutation checks red; real run on this repo: 720 vertices, 1,391 outgoing and 1,391 incoming edges. Entity and relationship ids are used as element ids unchanged (JSON needs no hashing), which differs from the plan's kg_id property. Not run: loading into TinkerPop.
-- [ ] 19. CLI registration, docs (usage, validation, README), decision 7, CI unchanged.
+- [x] 19. CLI registration, docs (usage, validation, README), decision 7, CI unchanged.
+  Done: formats register through ADAPTERS and the CLI lists them; usage, validation and README updated, with the not-verified list extended.
 - [ ] 20. Layer rules: `kg analyze layers` with rules from `kg.config.json` (`layers: [{name, paths:[globs]}]`, each layer may import only the ones listed in `allow`); exit 2 on violations.

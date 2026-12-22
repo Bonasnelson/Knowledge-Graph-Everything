@@ -32,6 +32,15 @@ Exit codes: `0` success, `1` error (bad input, no graph, invalid graph, unsafe o
 | `neo4j-cypher` | `graph.cypher` | One statement per line, `MERGE` only, so it can be re-run. Adds and updates; it never deletes stale nodes. |
 | `neo4j-csv` | `nodes.csv`, `relationships.csv` | `neo4j-admin import` layout. `--safe-csv` guards against spreadsheet formulas. |
 | `obsidian` | `index.md` and notes for the project, folders, files and external modules | Symbols are listed inside their file's note. Links are wikilinks. |
+| `graphml` | `graph.graphml` | Every entity and relationship, directed, with weight, confidence and provenance as typed data. Node and edge ids are hashed; the original id is the `kg_id` field. |
+| `gexf` | `graph.gexf` | GEXF 1.3 for Gephi. Edges carry native `weight` and a `label` with the relationship type. |
+| `turtle` | `graph.ttl` | RDF. Entities are `urn:kg:entity:<id>`, relationships are resources and also appear as one direct predicate per type. Vocabulary: `https://github.com/Bonasnelson/Knowledge-Graph-Everything/vocab#`. |
+| `jsonld` | `graph.jsonld` | The same triples as `turtle`, as JSON-LD with a `kg` and `xsd` context. |
+| `graphson` | `graph.graphson` | TinkerPop GraphSON 3.0 adjacency list, one vertex per line with `outE` and `inE`. |
+| `dot` | `graph.dot` | A file-level dependency view for Graphviz: symbol edges are lifted onto their files, type-only edges are dashed, files in a runtime cycle are red. Not the full graph. |
+| `mermaid` | `graph.mmd` | The same file-level view as a Mermaid flowchart. Mermaid draws at most 500 edges by default; the export says when a diagram has more. |
+
+Unresolved references have no target, so the graph formats (`graphml`, `gexf`, `turtle`, `jsonld`, `graphson`) leave them out and report the count; `json` and `jsonl` keep them. `dot` and `mermaid` are views, not the graph, and say so in their notes.
 
 Each run prints what the format could not represent ("Not represented: ..."). Exporting into a folder is safe to repeat: files carry a manifest in `.kg-export`, and a file you edited, or a file the tool did not write, is left alone and reported. `--force` only lets the tool write into a non-empty folder that has no manifest.
 
