@@ -6,7 +6,11 @@
 
 One canonical knowledge graph of a codebase, with evidence for every edge, exported to the tools you already use.
 
-`kg` scans source, documentation and configuration, extracts entities and the relationships between them, records where each one came from (file, line, evidence, confidence), checks the result, and keeps it in a local SQLite file. From that single graph it writes JSON, Neo4j, Obsidian, GraphML, GEXF, RDF, GraphSON and diagram formats, answers dependency questions, and serves the graph to AI agents over MCP.
+`kg` scans source, documentation and configuration, extracts entities and the relationships between them, records where each one came from (file, line, evidence, confidence), checks the result, and keeps it in a local SQLite file. From that single graph it writes JSON, Neo4j, Obsidian, GraphML, GEXF, RDF, GraphSON and diagram formats, answers dependency questions, and serves the graph to AI agents over MCP. A web app and a Windows desktop app, [Graph Studio](#graph-studio), let you do the same by dropping a folder onto a page.
+
+![Graph Studio showing the knowledge graph of this project's own src folder: 631 items and 1,434 links, coloured by kind, with the most connected files labelled.](assets/screenshots/web-graph.png)
+
+*The graph of this repository's own `src` folder in Graph Studio: 631 items and 1,434 links, coloured by kind.*
 
 ## Contents
 
@@ -22,8 +26,9 @@ One canonical knowledge graph of a codebase, with evidence for every edge, expor
 - [Search](#search)
 - [Documents and text](#documents-and-text)
 - [Model extraction](#model-extraction-optional)
-- [Graph Studio (web app)](#graph-studio-web-app)
-- [Graph Studio (desktop app)](#graph-studio-desktop-app)
+- [Graph Studio](#graph-studio)
+  - [Web app](#web-app)
+  - [Desktop app](#desktop-app)
 - [Use as a library](#use-as-a-library)
 - [Security](#security)
 - [How it works](#how-it-works)
@@ -213,7 +218,15 @@ A model reads each document in parts of about 60,000 characters and returns type
 - If a document gets no usable answer, it falls back to the local extractor and the command says so.
 - `kg build` only: `kg update` does not take `--llm`. The default model is `claude-opus-5-5`; `--llm-model <id>` changes it.
 
-## Graph Studio (web app)
+## Graph Studio
+
+Graph Studio is the same pipeline with a screen on it. Drop files or a folder, or paste a long text, and you get a graph you can search, explore, analyse and export in any of the twelve formats. Code is read with the same extractors as the CLI; text, Markdown, Word and PDF documents go through the local term extractor, with an optional model step. It comes as a static web page and as a Windows desktop app. Both run the same TypeScript, and in both the files are read on your own computer and are not uploaded.
+
+The screenshots below show this repository's own `src` folder.
+
+### Web app
+
+Run it from a clone:
 
 ```sh
 cd apps/ui && npm install
@@ -221,13 +234,24 @@ npm run dev       # local page
 npm run build     # static site in apps/ui/dist
 ```
 
-Drop files or a folder, or paste a long text, and see the graph. Everything runs in the browser, in a worker: the files do not leave the page. Search, open an item to see its links with evidence quotes, view hubs, cycles and impact, and export any format as a zip. "Improve with a model" is optional: the page counts tokens on the device, shows the cost range, and only calls the model after you confirm. The key stays in memory and is cleared after the run. The built page allows connections only to itself and `https://api.anthropic.com`.
+Everything runs in the browser, in a worker: the files do not leave the page. Search, open an item to see its links with evidence quotes, view hubs, cycles and impact, and export any format as a zip. "Improve with a model" is optional: the page counts tokens on the device, shows the cost range, and only calls the model after you confirm. The key stays in memory and is cleared after the run. The built page allows connections only to itself and `https://api.anthropic.com`.
 
 At most 2,500 items are drawn (the best connected); search, analysis and export use all of them, and the page says how many are hidden. PDF reading uses pdf.js.
 
 Limits, checked before anything is read: 2,000 files, 200 MB in total, 1 MB per code file and 25 MB per document. A bigger pick is refused with a message that says so ("There are 2,100 files to read; the limit is 2,000. Pick a smaller folder."). On one Windows PC (generated data, not a benchmark), 100 five-page PDFs took 2.8 s, and a 700-file TypeScript folder with 15,428 items and 31,527 links took 3.6 s.
 
-## Graph Studio (desktop app)
+<table>
+  <tr>
+    <td width="50%"><img src="assets/screenshots/web-details.png" alt="Details for contracts.ts: its kind and location, a What depends on this button with the affected items listed and highlighted in the graph, and every link with the quoted line of source that produced it."></td>
+    <td width="50%"><img src="assets/screenshots/web-analysis.png" alt="The Analysis tab listing the most connected items, such as contracts.ts with 39 incoming links, with a bar for each."></td>
+  </tr>
+  <tr>
+    <td><sub><b>Details.</b> Select an item to see every link with the line of source behind it, and ask what depends on it.</sub></td>
+    <td><sub><b>Analysis.</b> The most connected items, import cycles and impact, over the whole graph.</sub></td>
+  </tr>
+</table>
+
+### Desktop app
 
 A Windows program (Tauri 2, Rust) that shows the same screens as the web app, with native help where a browser is limited. It needs Rust (MSVC toolchain) and WebView2.
 
@@ -241,6 +265,17 @@ cargo test           # in apps/desktop/src-tauri: the native rules
 - **Model key**: kept in the Windows credential store. The page and its worker never see it: model requests go to Rust, which allows only the two message paths of the API, adds the key and sends them.
 - **Export**: "Save to folder" unpacks the export into a new folder you choose (never over an existing one; paths that leave the folder are refused), or "Save as zip".
 - Text extraction and graph building are the same TypeScript as the web app. The installer is not signed, so Windows SmartScreen will warn.
+
+<table>
+  <tr>
+    <td width="50%"><img src="assets/screenshots/desktop-graph.png" alt="The desktop app window showing the same graph after a folder was chosen with the system folder dialog."></td>
+    <td width="50%"><img src="assets/screenshots/desktop-export.png" alt="The export dialog in the desktop app: twelve formats to pick from, and the buttons Cancel, Save as zip and Save to folder."></td>
+  </tr>
+  <tr>
+    <td><sub><b>Graph.</b> A folder chosen with the system dialog, listed by Rust and read by the page.</sub></td>
+    <td><sub><b>Export.</b> The desktop app adds Save to folder next to Save as zip.</sub></td>
+  </tr>
+</table>
 
 ## Use as a library
 
@@ -289,11 +324,11 @@ scan  →  extract  →  resolve  →  validate  →  store  →  export / analy
 
 ## Project status
 
-The scan, extract, resolve, validate and store pipeline is built for TypeScript, JavaScript, Python, Go, Markdown, JSON and YAML, along with incremental update, twelve export formats, cycle, impact, neighbour, hub and layer analysis, search, the MCP server, and the optional document and model extraction. All of it is covered by automated tests that run on Linux and Windows with Node 20 and 22.
+The scan, extract, resolve, validate and store pipeline is built for TypeScript, JavaScript, Python, Go, Markdown, JSON and YAML, along with incremental update, twelve export formats, cycle, impact, neighbour, hub and layer analysis, search, the MCP server, and the optional document and model extraction. All of it is covered by automated tests that run on Linux and Windows with Node 20 and 22. Graph Studio, in the browser and as a Windows desktop app, builds and exports the same graph: both were run for the screenshots above and produced identical counts for the same folder.
 
 Verified against real repositories: Python on [click](https://github.com/pallets/click), Go on [cobra](https://github.com/spf13/cobra) and [gin](https://github.com/gin-gonic/gin), and the MCP server over stdio with the MCP SDK's own client.
 
-Not yet verified against the real applications: Neo4j, Obsidian, Gephi and TinkerPop import, and MCP clients other than the SDK's. The exports are checked by independent parsers in the tests, not by those applications. Go support does not yet follow calls on values (`x.Method()`), `replace` directives or vendor directories.
+Not yet verified against the real applications: Neo4j, Obsidian, Gephi and TinkerPop import, and MCP clients other than the SDK's. The exports are checked by independent parsers in the tests, not by those applications. The desktop app is Windows only and its installer is not signed. Go support does not yet follow calls on values (`x.Method()`), `replace` directives or vendor directories.
 
 ## Contributing and licence
 
