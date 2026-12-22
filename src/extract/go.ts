@@ -297,6 +297,18 @@ function extractDeclarations(file: ScanFile, root: TsNode, fileEntity: Entity): 
   return { entities, refs };
 }
 
+/** The `//go:build` expression, which Go only honours among the blank and line-comment lines before `package`. */
+function buildConstraint(content: string): string | undefined {
+  for (const raw of content.split('\n')) {
+    const line = raw.trim();
+    if (line === '') continue;
+    if (!line.startsWith('//')) return undefined;
+    const m = /^\/\/go:build\s+(\S.*)$/.exec(line);
+    if (m) return m[1]!.trim().slice(0, 200);
+  }
+  return undefined;
+}
+
 export function extractGo(file: ScanFile): Extraction {
   const fileEntity = makeFileEntity(file, { syntaxErrors: 0 });
   if (!parser) return { entities: [fileEntity], refs: [], error: 'go parser not initialised' };
@@ -313,6 +325,8 @@ export function extractGo(file: ScanFile): Extraction {
     const pkg = named(root).find((c) => c.type === 'package_clause');
     const pkgName = pkg ? named(pkg)[0]?.text : undefined;
     if (pkgName) fileEntity.metadata.package = pkgName;
+    const constraint = buildConstraint(file.content);
+    if (constraint !== undefined) fileEntity.metadata.buildConstraint = constraint;
     const { entities, refs } = extractDeclarations(file, root, fileEntity);
     const uses = qualifiedUses(root);
     const lines = file.content.split('\n');

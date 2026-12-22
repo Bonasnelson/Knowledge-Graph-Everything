@@ -9,7 +9,7 @@ It reads source, docs and config, records what it finds with where it found it (
 - **Incremental.** `kg update` re-reads only files whose content changed and handles moves and deletes. The result equals a full build.
 - **Safe to point at a repo you do not trust.** Secret files are never opened, secret-shaped text is redacted, output folders cannot be escaped, and nothing from the scanned repo reaches your terminal unfiltered. See [SECURITY.md](SECURITY.md).
 
-It reads TypeScript, JavaScript, Python, Go, Markdown, JSON and YAML. Python imports under `if TYPE_CHECKING:` are type-only relationships, like `import type` in TypeScript. Go packages are found through `go.mod`: an import links the importing file to the files that declare the names it uses, and calls are linked across files of one package and across imported packages. Go interfaces are satisfied implicitly, so no `implements` edges are drawn. Other languages are planned, not built.
+It reads TypeScript, JavaScript, Python, Go, Markdown, JSON and YAML. Python imports under `if TYPE_CHECKING:` are type-only relationships, like `import type` in TypeScript. Go packages are found through `go.mod`: an import links the importing file to the files that declare the names it uses, and calls are linked across files of one package and across imported packages. Go interfaces are satisfied implicitly, so no `implements` edges are drawn. Files that declare the same name under different build tags are treated as alternatives: each gets an edge, at confidence 0.6; a file marked `//go:build ignore` is left out of its package. Other languages are planned, not built.
 
 ## Try it
 

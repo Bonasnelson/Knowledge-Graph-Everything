@@ -245,6 +245,22 @@ describe('go extractor', () => {
     });
   });
 
+  describe('build constraints', () => {
+    const constraint = (src: string) => extractGo(file('a.go', src)).entities[0]!.metadata.buildConstraint;
+
+    it('records the //go:build line that precedes the package clause', () => {
+      expect(constraint('//go:build linux && amd64\n\npackage a\n')).toBe('linux && amd64');
+      expect(constraint('// Copyright\n//go:build !windows\n// +build !windows\n\npackage a\n')).toBe('!windows');
+    });
+
+    it('ignores a constraint line that is not before the package clause, or that is not a directive', () => {
+      expect(constraint('package a\n\n//go:build linux\n')).toBeUndefined();
+      expect(constraint('/* c */\n//go:build linux\npackage a\n')).toBeUndefined();
+      expect(constraint('// go:build linux\npackage a\n')).toBeUndefined();
+      expect(constraint('package a\n')).toBeUndefined();
+    });
+  });
+
   describe('containers', () => {
     // The graph's `contains` edge may only leave a class, interface or enum; a method of a named slice or func type
     // would otherwise be contained by a `type` entity and fail validation on a real repository.

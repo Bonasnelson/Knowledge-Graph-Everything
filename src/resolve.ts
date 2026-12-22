@@ -205,7 +205,8 @@ interface Binding {
 }
 type NameBinding = { kind: 'internal'; path: string; imported: string } | { kind: 'external' } | { kind: 'package'; dir: string };
 
-type Lookup = { kind: 'ok'; entity: Entity } | { kind: 'dropped'; why: 'external' | 'global' } | { kind: 'unresolved'; reason: string };
+/** `variants`: the same name declared in other files of a Go package, i.e. build-tag alternatives to `entity`. */
+type Lookup = { kind: 'ok'; entity: Entity; variants?: Entity[] } | { kind: 'dropped'; why: 'external' | 'global' } | { kind: 'unresolved'; reason: string };
 
 interface EdgeAcc {
   type: RelType;
@@ -399,12 +400,14 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
     const v = byId.get(entityId('file', p))?.metadata.package;
     return typeof v === 'string' ? v : '';
   };
-  const goPackageFiles = (dir: string): string[] => (goByDir.get(dir) ?? []).filter((p) => !isGoTestPath(p));
+  // `//go:build ignore` marks a file the compiler never sees (generators, examples), so it is not part of its package.
+  const goIgnored = (p: string): boolean => byId.get(entityId('file', p))?.metadata.buildConstraint === 'ignore';
+  const goPackageFiles = (dir: string): string[] => (goByDir.get(dir) ?? []).filter((p) => !isGoTestPath(p) && !goIgnored(p));
   /** The files whose top-level names `file` sees without an import: its own package, in its own directory. */
   function goScope(file: string): string[] {
     const pkg = goPackageOf(file);
     const test = isGoTestPath(file);
-    return (goByDir.get(dirOf(file)) ?? []).filter((p) => (test || !isGoTestPath(p)) && goPackageOf(p) === pkg);
+    return (goByDir.get(dirOf(file)) ?? []).filter((p) => (test || !isGoTestPath(p)) && goPackageOf(p) === pkg && (p === file || !goIgnored(p)));
   }
   function goPackageName(dir: string): string | undefined {
     for (const p of goPackageFiles(dir)) {
@@ -435,11 +438,14 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
       // An import names a package, not a file: link the files that declare what this file uses, else the whole package.
       const hits = binds ? all.filter((p) => uses.some((u) => topLevel.get(p)?.has(u))) : [];
       const targets = hits.length > 0 ? hits : all;
+      // A name declared in several files is a set of build-tag alternatives: only a name with one declarer proves its file.
+      const declarers = (u: string): string[] => all.filter((p) => topLevel.get(p)?.has(u));
+      const sure = new Set(uses.flatMap((u) => (declarers(u).length === 1 ? declarers(u) : [])));
       if (targets.length === 0) {
         addUnresolved(ref.type, ref, 'module-not-found');
         return;
       }
-      for (const t of targets) addEdge(ref.type, ref.sourceId, entityId('file', t), hits.length > 0 ? CONFIDENCE.resolved : CONFIDENCE.heuristic, ref, { form: 'import' });
+      for (const t of targets) addEdge(ref.type, ref.sourceId, entityId('file', t), sure.has(t) ? CONFIDENCE.resolved : CONFIDENCE.heuristic, ref, { form: 'import' });
       local = alias ?? goPackageName(target.dir) ?? guessed;
       binding = { kind: 'package', dir: target.dir };
     }
@@ -630,6 +636,14 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
     return { kind: 'ok', entity: cur };
   }
 
+  /** `name` among the top-level names of `paths`; one declared in several files comes back with the others as variants. */
+  function goFound(paths: string[], name: string, rest: string[]): Lookup {
+    const found = paths.flatMap((p) => topLevel.get(p)?.get(name) ?? []);
+    if (found.length === 0) return { kind: 'unresolved', reason: 'symbol-not-found' };
+    const r = descend(found[0]!, rest);
+    return r.kind === 'ok' && rest.length === 0 && found.length > 1 ? { ...r, variants: found.slice(1) } : r;
+  }
+
   /** Resolve a name as written (`A`, `ns.A`, `A.m`) from inside `file`. */
   function lookupName(text: string, file: string, mode: 'heritage' | 'call'): Lookup {
     const [head, ...rest] = text.split('.') as [string, ...string[]];
@@ -640,11 +654,7 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
     if (b?.kind === 'package') {
       const [name, ...more] = rest;
       if (name === undefined) return { kind: 'dropped', why: 'global' };
-      for (const p of goPackageFiles(b.dir)) {
-        const e = topLevel.get(p)?.get(name);
-        if (e) return descend(e, more);
-      }
-      return { kind: 'unresolved', reason: 'symbol-not-found' };
+      return goFound(goPackageFiles(b.dir), name, more);
     }
     if (b?.kind === 'internal') {
       if (b.imported === '*') {
@@ -656,10 +666,8 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
       return e ? descend(e, rest) : { kind: 'unresolved', reason: 'symbol-not-found' };
     }
     if (isGoPath(file)) {
-      for (const p of goScope(file)) {
-        const e = topLevel.get(p)?.get(head);
-        if (e) return descend(e, rest);
-      }
+      const hit = goFound(goScope(file), head, rest);
+      if (hit.kind !== 'unresolved') return hit;
       if (mode === 'heritage' && GO_PREDECLARED.has(head)) return { kind: 'dropped', why: 'global' };
     }
     if (mode === 'heritage' && isPython(file) && PYTHON_BUILTIN_CLASSES.has(head)) return { kind: 'dropped', why: 'global' };
@@ -684,14 +692,13 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
         const parent = typeof src.metadata.parentId === 'string' ? byId.get(src.metadata.parentId) : undefined;
         const q = parent ? parseEntityId(parent.id).qualified : undefined;
         let m = q !== undefined ? byQualified.get(file)?.get(`${q}.${ref.targetText.slice(5)}`) : undefined;
-        // A Go method's type may live in another file of the package.
-        if (!m && isGoPath(file) && typeof src.metadata.receiver === 'string') {
-          for (const p of goScope(file)) {
-            m = byQualified.get(p)?.get(`${src.metadata.receiver}.${ref.targetText.slice(5)}`);
-            if (m) break;
-          }
+        // A Go method's type may live in another file of the package, and a method may exist once per build tag.
+        let variants: Entity[] = [];
+        if (isGoPath(file) && typeof src.metadata.receiver === 'string') {
+          const all = goScope(file).flatMap((p) => byQualified.get(p)?.get(`${src.metadata.receiver}.${ref.targetText.slice(5)}`) ?? []);
+          if (all.length > 0) [m, ...variants] = all;
         }
-        target = m ? { kind: 'ok', entity: m } : { kind: 'dropped', why: 'global' };
+        target = m ? { kind: 'ok', entity: m, variants } : { kind: 'dropped', why: 'global' };
         if (!m) {
           dropped.unknownMember++;
           continue;
@@ -700,7 +707,10 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
       if (target.kind === 'dropped') dropped[target.why]++;
       else if (target.kind === 'unresolved') addUnresolved('calls', ref, target.reason);
       else if (target.entity.kind !== 'function' && target.entity.kind !== 'method') dropped.nonCallable++;
-      else addEdge('calls', ref.sourceId, target.entity.id, CONFIDENCE.heuristic, ref);
+      else {
+        addEdge('calls', ref.sourceId, target.entity.id, CONFIDENCE.heuristic, ref);
+        for (const v of target.variants ?? []) if (v.kind === 'function' || v.kind === 'method') addEdge('calls', ref.sourceId, v.id, CONFIDENCE.heuristic, ref);
+      }
       continue;
     }
     if (!NAME.test(ref.targetText)) {
@@ -711,7 +721,12 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
     if (target.kind === 'dropped') dropped[target.why]++;
     else if (target.kind === 'unresolved') addUnresolved(ref.type, ref, target.reason);
     else if (!TYPE_KINDS.includes(target.entity.kind)) addUnresolved(ref.type, ref, 'not-a-type');
-    else addEdge(ref.type, ref.sourceId, target.entity.id, CONFIDENCE.resolved, ref);
+    else {
+      // With build-tag alternatives the compiler picks one, so each link is a guess.
+      const confidence = target.variants?.length ? CONFIDENCE.heuristic : CONFIDENCE.resolved;
+      addEdge(ref.type, ref.sourceId, target.entity.id, confidence, ref);
+      for (const v of target.variants ?? []) if (TYPE_KINDS.includes(v.kind)) addEdge(ref.type, ref.sourceId, v.id, confidence, ref);
+    }
   }
 
   // ---- package.json dependencies --------------------------------------------------------------

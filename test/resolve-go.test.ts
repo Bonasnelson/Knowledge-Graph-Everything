@@ -278,3 +278,61 @@ describe('go embedding', () => {
     expect(g.unresolved).toEqual([]);
   });
 });
+
+describe('go build variants', () => {
+  // Two files declare the same name under opposite constraints, as gin's binding.go and binding_nomsgpack.go do.
+  const variants = {
+    'go.mod': MOD,
+    'util/a.go': '//go:build !alt\n\npackage util\n\nfunc Foo() {}\n\nfunc Only() {}\n',
+    'util/b.go': '//go:build alt\n\npackage util\n\nfunc Foo() {}\n',
+  };
+
+  it('links a qualified call to every variant of the callee', () => {
+    const g = build({ ...variants, 'main.go': 'package main\n\nimport "example.com/app/util"\n\nfunc main() { util.Foo() }\n' });
+    expect(edges(g, 'calls')).toEqual(['function:main.go#main -> function:util/a.go#Foo', 'function:main.go#main -> function:util/b.go#Foo']);
+  });
+
+  it('links a bare call to every variant in the package', () => {
+    const g = build({ ...variants, 'util/c.go': 'package util\n\nfunc C() { Foo() }\n' });
+    expect(edges(g, 'calls')).toEqual(['function:util/c.go#C -> function:util/a.go#Foo', 'function:util/c.go#C -> function:util/b.go#Foo']);
+  });
+
+  it('links a receiver call to every variant of the method', () => {
+    const g = build({
+      'go.mod': MOD,
+      'a.go': 'package app\n\ntype T struct{}\n\nfunc (t *T) Run() { t.Step() }\n',
+      'step_linux.go': 'package app\n\nfunc (t *T) Step() {}\n',
+      'step_other.go': 'package app\n\nfunc (t *T) Step() {}\n',
+    });
+    expect(edges(g, 'calls')).toEqual(['method:a.go#T.Run -> method:step_linux.go#T.Step', 'method:a.go#T.Run -> method:step_other.go#T.Step']);
+  });
+
+  it('links an embedded type to every variant', () => {
+    const g = build({
+      'go.mod': MOD,
+      'a.go': '//go:build x\n\npackage app\n\ntype Base struct{}\n',
+      'b.go': '//go:build !x\n\npackage app\n\ntype Base struct{}\n',
+      'c.go': 'package app\n\ntype Child struct {\n\tBase\n}\n',
+    });
+    expect(edges(g, 'extends')).toEqual(['class:c.go#Child -> class:a.go#Base', 'class:c.go#Child -> class:b.go#Base']);
+    expect(g.relationships.filter((r) => r.relationship_type === 'extends').map((r) => r.confidence)).toEqual([0.6, 0.6]);
+  });
+
+  it('keeps a file linked with full confidence when it alone declares a used name, and marks the variant-only file as a guess', () => {
+    const g = build({ ...variants, 'main.go': 'package main\n\nimport "example.com/app/util"\n\nfunc main() { util.Foo(); util.Only() }\n' });
+    const conf = (target: string) => g.relationships.find((r) => r.relationship_type === 'imports' && r.target_entity_id === target)!.confidence;
+    expect([conf('file:util/a.go'), conf('file:util/b.go')]).toEqual([1, 0.6]);
+  });
+
+  it('leaves files marked //go:build ignore out of the package', () => {
+    const g = build({
+      'go.mod': MOD,
+      'util/u.go': 'package util\n\nfunc Foo() {}\n',
+      'util/gen.go': '//go:build ignore\n\npackage util\n\nfunc Foo() {}\n\nfunc Helper() {}\n',
+      'util/v.go': 'package util\n\nfunc V() { Foo(); Helper() }\n',
+      'main.go': 'package main\n\nimport _ "example.com/app/util"\n',
+    });
+    expect(edges(g, 'calls')).toEqual(['function:util/v.go#V -> function:util/u.go#Foo']);
+    expect(edges(g, 'imports')).toEqual(['file:main.go -> file:util/u.go', 'file:main.go -> file:util/v.go']);
+  });
+});
