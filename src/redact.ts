@@ -9,6 +9,8 @@ const PATTERNS: RegExp[] = [
   /\bxox[abprs]-[A-Za-z0-9-]{10,}/g,
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}/g,
 ];
+// A whole key block, header to footer. `redact` hides the header only; text sent to a third party must lose the body too.
+const PEM_BLOCK = /-----BEGIN [A-Z ]*-----[\s\S]{0,20000}?-----END [A-Z ]*-----/g;
 // scheme://user:password@host  -> keep the scheme and host, drop the credentials
 const URL_USERINFO = /(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]+@/gi;
 // password = "value", api_key: 'value', token=value
@@ -22,10 +24,10 @@ export function redact(text: string): string {
   return out;
 }
 
-/** Blank out anything `redact` would hide, keeping the length, so text mining never sees a secret. */
+/** Blank out anything `redact` would hide, keeping the length and every line break (line numbers must not move), so text mining never sees a secret. */
 export function maskSecrets(text: string): string {
-  const blank = (m: string): string => ' '.repeat(m.length);
-  let out = text;
+  const blank = (m: string): string => m.replace(/[^\r\n]/g, ' ');
+  let out = text.replace(PEM_BLOCK, blank);
   for (const p of PATTERNS) out = out.replace(p, blank);
   return out.replace(URL_USERINFO, blank).replace(ASSIGNMENT, blank);
 }
