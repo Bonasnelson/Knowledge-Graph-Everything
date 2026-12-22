@@ -1,0 +1,45 @@
+:root {
+  color-scheme: dark;
+
+  /* surfaces: a neutral ramp, one step per layer */
+  --bg: #0b0c0e;
+  --surface: #131417;
+  --raised: #1a1b1f;
+  --line: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.14);
+  --scrim: rgba(0, 0, 0, 0.6);
+
+  /* text roles */
+  --ink: #ecece9;
+  --ink-2: #a1a3a7;
+  --ink-3: #8a8c91;
+
+  /* accent: selection, primary action, nothing else */
+  --accent: #c6f432;
+  --accent-ink: #10120a;
+  --accent-soft: rgba(198, 244, 50, 0.12);
+  /* semantic: warnings and errors */
+  --warn: #ff5a36;
+
+  /* type */
+  --sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --serif: 'Iowan Old Style', 'Palatino Linotype', Georgia, serif;
+  --mono: ui-monospace, 'Cascadia Mono', Consolas, 'SF Mono', monospace;
+
+  /* shape and motion */
+  --r-ctl: 8px;
+  --r-card: 16px;
+  --r-dialog: 24px;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --t: 120ms;
+
+  font-family: var(--sans);
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--ink);
+  background: var(--bg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --t: 0ms; }
+}

@@ -84,8 +84,23 @@
       problem = say(e);
     }
   }
+  // Hub bars: width is the value over the largest fan-in or fan-out in the list.
+  const maxFan = $derived(Math.max(1, ...(hubs ?? []).flatMap((h) => [h.fanIn, h.fanOut])));
+  const pct = (n: number) => (n / maxFan) * 100;
+
+  // "/" focuses the search field when no text field has the focus.
+  let searchEl = $state<HTMLInputElement | null>(null);
+  function slash(e: KeyboardEvent) {
+    if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || searchEl == null) return;
+    const t = e.target;
+    if (t instanceof HTMLElement && (t.isContentEditable || t.closest('input, textarea, select'))) return;
+    e.preventDefault();
+    searchEl.focus();
+  }
   const where = (file?: string, line?: number) => (file === undefined ? '' : line === undefined ? file : `${file}:${line}`);
 </script>
+
+<svelte:window onkeydown={slash} />
 
 <aside class="side">
   <div class="tabs" role="tablist">
@@ -97,32 +112,35 @@
     {#if problem}<p class="error" role="alert">{problem}</p>{/if}
 
     {#if tab === 'search'}
-      <input type="search" placeholder="Search names and descriptions" aria-label="Search the graph" bind:value={query} oninput={typed} />
-      {#if searched && hits.length === 0}<p class="muted">Nothing matches “{query}”.</p>{/if}
-      <ul class="plain rows">
+      <div class="search">
+        <input type="search" placeholder="Search names and descriptions" aria-label="Search the graph" bind:this={searchEl} bind:value={query} oninput={typed} />
+        {#if query === ''}<span class="key" aria-hidden="true">/</span>{/if}
+      </div>
+      {#if searched && hits.length === 0}<p class="muted empty">Nothing matches “{query}”.</p>{/if}
+      <ul class="plain rows pick">
         {#each hits as h (h.id)}
-          <li>
+          <li class={{ sel: h.id === selected }}>
             <button class="link" onclick={() => onselect(h.id)}>{h.name}</button>
-            <span class="sub"><span class="chip">{h.kind}</span> {where(h.file_path, h.line_start)}</span>
+            <span class="sub"><span class="chip">{h.kind}</span> <span class="meta">{where(h.file_path, h.line_start)}</span></span>
           </li>
         {/each}
       </ul>
     {:else if tab === 'details'}
       {#if detail === undefined}
-        <p class="muted">Click an item in the graph, or pick one from the search, to see what it links to.</p>
+        <p class="muted empty">Click an item in the graph, or pick one from the search, to see what it links to.</p>
       {:else}
-        <div>
-          <h3>{detail.name}</h3>
+        <div class="head">
+          <h3 class="title">{detail.name}</h3>
           <span class="chip">{detail.kind}</span>
-          {#if detail.file}<span class="muted"> {where(detail.file, detail.line)}</span>{/if}
+          {#if detail.file}<span class="muted meta"> {where(detail.file, detail.line)}</span>{/if}
         </div>
         {#if detail.description}<p>{detail.description}</p>{/if}
-        <div><button class="btn" onclick={showImpact}>What depends on this?</button> {#if impact}<button class="link" onclick={() => { impact = undefined; onhighlight(undefined); }}>Clear</button>{/if}</div>
+        <div class="actions"><button class="btn" onclick={showImpact}>What depends on this?</button> {#if impact}<button class="link" onclick={() => { impact = undefined; onhighlight(undefined); }}>Clear</button>{/if}</div>
         {#if impact}
           {#if impact.length === 0}<p class="muted">Nothing depends on this through imports or calls.</p>{/if}
-          <ul class="plain rows">
+          <ul class="plain rows pick">
             {#each impact as r (r.id)}
-              <li><button class="link" onclick={() => onselect(r.id)}>{r.name}</button><span class="sub"><span class="chip">{r.kind}</span> {r.depth} step{r.depth === 1 ? '' : 's'} away</span></li>
+              <li class={{ sel: r.id === selected }}><button class="link" onclick={() => onselect(r.id)}>{r.name}</button><span class="sub"><span class="chip">{r.kind}</span> <span class="meta num">{r.depth} step{r.depth === 1 ? '' : 's'} away</span></span></li>
             {/each}
           </ul>
         {/if}
@@ -130,7 +148,7 @@
         <ul class="plain rows">
           {#each detail.neighbours as n, i (i)}
             <li>
-              <span>{n.direction === 'out' ? '→' : '←'} <span class="muted">{n.type}</span> <button class="link" onclick={() => onselect(n.id)}>{n.name}</button> <span class="chip">{n.kind}</span></span>
+              <span class="nb">{n.direction === 'out' ? '→' : '←'} <span class="muted">{n.type}</span> <button class="link" onclick={() => onselect(n.id)}>{n.name}</button> <span class="chip">{n.kind}</span></span>
               {#if n.evidence}<blockquote>“{n.evidence}”{n.line ? ` (line ${n.line})` : ''}</blockquote>{/if}
             </li>
           {/each}
@@ -138,16 +156,19 @@
         {#if detail.more}<p class="muted">Only the first links are listed. Export the graph to see all of them.</p>{/if}
       {/if}
     {:else if tab === 'analysis'}
-      <h3>Most connected</h3>
+      <div class="sec"><h3>Most connected</h3>{#if hubs}<span class="label num">{hubs.length}</span>{/if}</div>
       {#if hubs === undefined}<p class="muted">Working…</p>{:else if hubs.length === 0}<p class="muted">No links to rank.</p>{/if}
-      <ul class="plain rows">
-        {#each hubs ?? [] as h (h.id)}
-          <li><button class="link" onclick={() => onselect(h.id)}>{h.name}</button><span class="sub"><span class="chip">{h.kind}</span> {h.fanIn} in, {h.fanOut} out</span></li>
+      <ul class="plain rows pick">
+        {#each hubs ?? [] as h, i (h.id)}
+          <li class={['hub', i === 0 && 'top', h.id === selected && 'sel']}>
+            <button class="link" onclick={() => onselect(h.id)}>{h.name}</button><span class="sub"><span class="chip">{h.kind}</span> <span class="meta num">{h.fanIn} in, {h.fanOut} out</span></span>
+            <span class="bars" aria-hidden="true"><span class="meter"><i style:width="{pct(h.fanIn)}%"></i></span><span class="meter"><i style:width="{pct(h.fanOut)}%"></i></span></span>
+          </li>
         {/each}
       </ul>
-      <h3>Circular dependencies</h3>
+      <div class="sec"><h3>Circular dependencies</h3>{#if cycles}<span class="label num">{cycles.length}</span>{/if}</div>
       {#if cycles === undefined}<p class="muted">Working…</p>{:else if cycles.length === 0}<p class="muted">None found between files.</p>{/if}
-      <ul class="plain rows">
+      <ul class="plain rows pick">
         {#each cycles ?? [] as c, i (i)}
           <li><button class="link" onclick={() => { onhighlight(c.ids); }}>{c.names.join(' → ')}</button></li>
         {/each}
@@ -160,7 +181,7 @@
       {#if loaded.skipped.length === 0}<p class="muted">Every picked file was read.</p>{/if}
       <ul class="plain rows">
         {#each loaded.skipped as s (s.path)}
-          <li><span class="path">{s.path}</span><span class="sub">{s.reason}</span></li>
+          <li class="skip"><span class="path">{s.path}</span><span class="sub">{s.reason}</span></li>
         {/each}
       </ul>
     {/if}

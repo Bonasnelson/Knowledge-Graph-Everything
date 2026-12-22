@@ -14,6 +14,7 @@
     "windows": [
       {
         "label": "main",
+        "backgroundColor": "#0b0c0e",
         "title": "Graph Studio",
         "width": 1280,
         "height": 800,

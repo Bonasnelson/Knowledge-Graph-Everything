@@ -65,7 +65,7 @@
 
 <div class="start">
   <header>
-    <h1>Graph Studio</h1>
+    <h1>Graph <em>Studio</em></h1>
     <p class="lede">Drop documents, code or a whole folder, or paste a long text. You get a graph you can explore, and you can export it in the format you need.</p>
   </header>
 

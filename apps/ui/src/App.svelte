@@ -78,7 +78,7 @@
   <div class="work">
     <header class="bar">
       <span class="title">{loaded.summary.project}</span>
-      <span class="muted">{loaded.summary.entities.toLocaleString('en-US')} items · {loaded.summary.relationships.toLocaleString('en-US')} links</span>
+      <span class="counts">{loaded.summary.entities.toLocaleString('en-US')} items · {loaded.summary.relationships.toLocaleString('en-US')} links</span>
       <span class="spacer"></span>
       <button class="btn" onclick={() => (showModel = true)}>Improve with a model</button>
       <button class="btn primary" onclick={() => (showExport = true)}>Export</button>
@@ -86,17 +86,26 @@
     </header>
     <div class="main">
       <div class="stage">
-        {#if loaded.view.nodes.length === 0}
-          <div class="empty">The graph is empty.</div>
-        {:else}
-          <GraphView view={loaded.view} {selected} {highlight} onselect={select} />
-          {#if loaded.view.notice || modelNote}
-            <div class="notice" role="status">{modelNote}{modelNote && loaded.view.notice ? ' ' : ''}{loaded.view.notice ?? ''}</div>
+        <div class="view">
+          {#if loaded.view.nodes.length === 0}
+            <div class="empty">The graph is empty.</div>
+          {:else}
+            <GraphView view={loaded.view} {selected} {highlight} onselect={select} />
+            {#if loaded.view.notice || modelNote}
+              <div class="notice" role="status">{modelNote}{modelNote && loaded.view.notice ? ' ' : ''}{loaded.view.notice ?? ''}</div>
+            {/if}
+            <div class="legend" aria-label="Legend">
+              {#each loaded.view.kinds as k (k.kind)}<span><span class="dot" style:background={k.color}></span>{k.kind} {k.count}</span>{/each}
+            </div>
           {/if}
-          <div class="legend" aria-label="Legend">
-            {#each loaded.view.kinds as k (k.kind)}<span><span class="dot" style:background={k.color}></span>{k.kind} {k.count}</span>{/each}
-          </div>
-        {/if}
+        </div>
+        <dl class="stats">
+          <div class="stat"><dt class="label">Items</dt><dd class="num">{loaded.summary.entities.toLocaleString('en-US')}</dd></div>
+          <div class="stat"><dt class="label">Links</dt><dd class="num">{loaded.summary.relationships.toLocaleString('en-US')}</dd></div>
+          <div class="stat"><dt class="label">Drawn</dt><dd class="num">{loaded.view.nodes.length.toLocaleString('en-US')}</dd></div>
+          <div class="stat"><dt class="label">Kinds</dt><dd class="num">{loaded.view.kinds.length.toLocaleString('en-US')}</dd></div>
+          <div class="stat"><dt class="label">Skipped files</dt><dd class="num">{loaded.skipped.length.toLocaleString('en-US')}</dd></div>
+        </dl>
       </div>
       <SidePanel {backend} {loaded} {selected} bind:tab onselect={select} onhighlight={setHighlight} />
     </div>

@@ -5,27 +5,28 @@ import type { Graph } from '../../../../src/core/index.js';
 
 export const DEFAULT_MAX_NODES = 2500;
 
+// Tuned for the near-black canvas: each hue means one kind, mid-lightness so a halo reads without going neon.
 export const KIND_COLORS: Record<string, string> = {
-  project: '#6d4aff',
-  directory: '#8a8f98',
-  file: '#3b82f6',
-  section: '#38bdf8',
-  class: '#f59e0b',
-  interface: '#fbbf24',
-  function: '#10b981',
-  method: '#34d399',
-  type: '#a78bfa',
-  enum: '#c084fc',
-  variable: '#94a3b8',
-  'external-module': '#78716c',
-  dependency: '#a8a29e',
-  'config-property': '#84cc16',
-  person: '#ec4899',
-  organization: '#ef4444',
-  place: '#14b8a6',
-  concept: '#f97316',
-  term: '#64748b',
-  other: '#9ca3af',
+  project: '#c6f432',
+  directory: '#8b9099',
+  file: '#5b9cf5',
+  section: '#4fc3e8',
+  class: '#f0a63a',
+  interface: '#f5c564',
+  function: '#3ecf8e',
+  method: '#7fdcb1',
+  type: '#d29fb4',
+  enum: '#e4bccb',
+  variable: '#8a97ab',
+  'external-module': '#7b756f',
+  dependency: '#a39d96',
+  'config-property': '#a3c94a',
+  person: '#ec6fa8',
+  organization: '#ef6a5e',
+  place: '#2fb9a8',
+  concept: '#f08a4b',
+  term: '#b8a58a',
+  other: '#80848c',
 };
 export const colorOf = (kind: string): string => KIND_COLORS[kind] ?? KIND_COLORS.other!;
 
