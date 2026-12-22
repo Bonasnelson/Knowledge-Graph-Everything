@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openStore, type KgStore } from '../src/store.js';
-import { embedGraph, semanticSearch, entityText, textHash, EmbedError, type Embedder } from '../src/embed.js';
+import { embedGraph, semanticSearch, entityText, textHash, createAgentDbEmbedder, EmbedError, type Embedder } from '../src/embed.js';
 import { SearchError } from '../src/search.js';
 import type { Graph } from '../src/contracts.js';
 import type { Entity } from '../src/schema.js';
@@ -179,5 +179,34 @@ describe('semanticSearch', () => {
     const g = await ready(A);
     const bad: Embedder = { ...fake(), embedQuery: async () => new Float32Array([1]) };
     await expect(semanticSearch(g, store, bad, 'auth')).rejects.toThrow(/wrong shape/);
+  });
+});
+
+describe('the optional agentdb package', () => {
+  const notFound = (name: string): Error => Object.assign(new Error(`Cannot find package '${name}' imported from /x/embed.js`), { code: 'ERR_MODULE_NOT_FOUND' });
+
+  it('says how to install it when it is missing (bug: a raw module-not-found trace reaches the user)', async () => {
+    const err = await createAgentDbEmbedder(async () => {
+      throw notFound('agentdb');
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(EmbedError);
+    expect((err as Error).message).toMatch(/optional package agentdb/);
+    expect((err as Error).message).toMatch(/npm install agentdb/);
+  });
+
+  it('does not blame agentdb for a different missing package or another failure', async () => {
+    const other = await createAgentDbEmbedder(async () => {
+      throw notFound('onnxruntime-node');
+    }).catch((e: unknown) => e);
+    expect(other).toBeInstanceOf(EmbedError);
+    expect((other as Error).message).not.toMatch(/npm install agentdb/);
+    expect((other as Error).message).toMatch(/onnxruntime-node/);
+
+    const broken = await createAgentDbEmbedder(async () => {
+      throw new Error('boom');
+    }).catch((e: unknown) => e);
+    expect(broken).toBeInstanceOf(EmbedError);
+    expect((broken as Error).message).toMatch(/boom/);
+    expect((broken as Error).message).not.toMatch(/npm install agentdb/);
   });
 });

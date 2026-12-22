@@ -141,12 +141,33 @@ export async function embedderForSearch(store: GraphStore, make?: () => Promise<
   return createAgentDbEmbedder();
 }
 
+/** The part of AgentDB's EmbeddingService used here. Declared locally so our own types never need the optional package. */
+interface EmbeddingServiceClass {
+  new (config: { model: string; dimension: number; provider: 'transformers' }): {
+    initialize(): Promise<void>;
+    getRuntimeInfo(): { model: string; dimension: number; active: Embedder['active'] };
+    embedPassageBatch(texts: string[]): Promise<Float32Array[]>;
+    embedQuery(text: string): Promise<Float32Array>;
+  };
+}
+
 /**
  * The real model, through AgentDB. It is loaded only on request: the first run downloads about 90 MB. AgentDB logs to
  * the console while loading, which would corrupt the MCP stdio stream, so those calls go to stderr meanwhile.
  */
-export async function createAgentDbEmbedder(): Promise<Embedder> {
-  const { EmbeddingService } = await import('agentdb/controllers/EmbeddingService');
+export async function createAgentDbEmbedder(loadModule: () => Promise<{ EmbeddingService: EmbeddingServiceClass }> = () => import('agentdb/controllers/EmbeddingService')): Promise<Embedder> {
+  let EmbeddingService: EmbeddingServiceClass;
+  try {
+    ({ EmbeddingService } = await loadModule());
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    const missing = (err as NodeJS.ErrnoException | undefined)?.code === 'ERR_MODULE_NOT_FOUND' || (err as NodeJS.ErrnoException | undefined)?.code === 'MODULE_NOT_FOUND';
+    // Only the package itself being absent means "install it"; a missing piece inside it is a broken install.
+    if (missing && /['"]agentdb(\/[^'"]*)?['"]/.test(message)) {
+      throw new EmbedError('Embeddings need the optional package agentdb: run npm install agentdb (it brings the model runtime, about 600 MB).');
+    }
+    throw new EmbedError(`The embedding model could not start: ${message}`);
+  }
   const service = new EmbeddingService({ model: DEFAULT_MODEL, dimension: DEFAULT_DIMENSION, provider: 'transformers' });
   const saved = { log: console.log, info: console.info, warn: console.warn };
   console.log = console.info = console.warn = (...a: unknown[]) => console.error(...a);
