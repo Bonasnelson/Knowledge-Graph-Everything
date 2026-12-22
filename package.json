@@ -63,16 +63,21 @@
     "jsonld": "^9.0.0",
     "mermaid": "^13.0.0",
     "n3": "^2.13.12",
+    "pdfjs-dist": "^6.5.438",
     "vitest": "^3.2.0"
   },
   "optionalDependencies": {
     "better-sqlite3": "^12.11.1"
   },
   "peerDependencies": {
-    "agentdb": "^3.10.1"
+    "agentdb": "^3.10.1",
+    "pdfjs-dist": "^6.5.438"
   },
   "peerDependenciesMeta": {
     "agentdb": {
+      "optional": true
+    },
+    "pdfjs-dist": {
       "optional": true
     }
   }
