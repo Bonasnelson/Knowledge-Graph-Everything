@@ -73,6 +73,7 @@ const LANGUAGES: Record<string, string> = {
   json: 'json',
   yaml: 'yaml', yml: 'yaml',
   py: 'python', pyi: 'python',
+  go: 'go',
 };
 
 const MATCH_OPTS = { dot: true } as const;
@@ -80,6 +81,7 @@ const SNIFF_BYTES = 8000;
 const MAX_GITIGNORE_BYTES = 1_000_000;
 
 function languageOf(name: string): string | undefined {
+  if (name === 'go.mod') return 'gomod';
   const dot = name.lastIndexOf('.');
   return dot <= 0 ? undefined : LANGUAGES[name.slice(dot + 1).toLowerCase()];
 }

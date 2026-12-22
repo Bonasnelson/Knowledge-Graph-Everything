@@ -123,12 +123,21 @@ describe('scan', () => {
   });
 
   it('reports unsupported files without reading them', async () => {
-    await put('main.go', 'package main\n');
+    await put('main.rs', 'fn main() {}\n');
     await put('a.ts', 'export {};\n');
     const opened: string[] = [];
     const r = await run({}, { onOpen: (p: string) => opened.push(p) });
     expect(opened).toEqual(['a.ts']);
-    expect(r.skipped).toContainEqual({ path: 'main.go', reason: 'unsupported' });
+    expect(r.skipped).toContainEqual({ path: 'main.rs', reason: 'unsupported' });
+  });
+
+  it('reads Go sources and go.mod, and nothing else named like them', async () => {
+    await put('main.go', 'package main\n');
+    await put('sub/go.mod', 'module m\n');
+    await put('go.sum', 'x v1 h1:y\n');
+    const r = await run({});
+    expect(r.files.map((f) => [f.path, f.language])).toEqual([['main.go', 'go'], ['sub/go.mod', 'gomod']]);
+    expect(r.skipped).toContainEqual({ path: 'go.sum', reason: 'unsupported' });
   });
 
   it('stops at maxFiles and says so', async () => {

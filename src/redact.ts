@@ -22,6 +22,14 @@ export function redact(text: string): string {
   return out;
 }
 
+/** Blank out anything `redact` would hide, keeping the length, so text mining never sees a secret. */
+export function maskSecrets(text: string): string {
+  const blank = (m: string): string => ' '.repeat(m.length);
+  let out = text;
+  for (const p of PATTERNS) out = out.replace(p, blank);
+  return out.replace(URL_USERINFO, blank).replace(ASSIGNMENT, blank);
+}
+
 export const MAX_EVIDENCE = 200;
 
 /** Bounded, redacted source text kept as evidence on entities and relationships. */

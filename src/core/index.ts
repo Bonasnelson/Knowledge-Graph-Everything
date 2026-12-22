@@ -5,6 +5,7 @@ export type { BuildFromFilesOptions, BuildFromFilesResult } from './pipeline.js'
 export { exportGraph, ADAPTERS, FORMATS } from '../export/index.js';
 export { MemorySink } from '../export/sink.js';
 export { ExportError } from '../export/names.js';
+export { setGoParser } from '../extract/go.js';
 export { setPythonParser } from '../extract/python.js';
 export { searchGraph, tokenize, SearchError } from '../search.js';
 export * as analyze from '../analysis.js';

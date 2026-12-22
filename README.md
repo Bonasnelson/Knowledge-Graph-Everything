@@ -9,7 +9,7 @@ It reads source, docs and config, records what it finds with where it found it (
 - **Incremental.** `kg update` re-reads only files whose content changed and handles moves and deletes. The result equals a full build.
 - **Safe to point at a repo you do not trust.** Secret files are never opened, secret-shaped text is redacted, output folders cannot be escaped, and nothing from the scanned repo reaches your terminal unfiltered. See [SECURITY.md](SECURITY.md).
 
-It reads TypeScript, JavaScript, Python, Markdown, JSON and YAML. Python imports under `if TYPE_CHECKING:` are type-only relationships, like `import type` in TypeScript. Other languages are planned, not built.
+It reads TypeScript, JavaScript, Python, Go, Markdown, JSON and YAML. Python imports under `if TYPE_CHECKING:` are type-only relationships, like `import type` in TypeScript. Go packages are found through `go.mod`: an import links the importing file to the files that declare the names it uses, and calls are linked across files of one package and across imported packages. Go interfaces are satisfied implicitly, so no `implements` edges are drawn. Other languages are planned, not built.
 
 ## Try it
 
@@ -51,6 +51,6 @@ Off by default, so a plain `kg build` gives the same graph as before. A document
 
 ## Status
 
-Phases 1 to 3 are built and tested. Python was checked against a real repository (click), and the MCP server over stdio with the SDK's own client; no other MCP client has been tried. Not yet checked against real Neo4j, Obsidian, Gephi or TinkerPop. Design notes are kept outside the repository.
+Phases 1 to 3 are built and tested. Python and Go were checked against real repositories (click; cobra and gin), and the MCP server over stdio with the SDK's own client; no other MCP client has been tried. Not yet checked against real Neo4j, Obsidian, Gephi or TinkerPop. Design notes are kept outside the repository.
 
 MIT licence.

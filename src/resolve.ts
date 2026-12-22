@@ -5,12 +5,15 @@ import ts from 'typescript';
 import type { Graph, RawRef } from './contracts.js';
 import { dirId, entityId, externalId, normalizePath, parseEntityId, projectId, relationshipId, termId } from './ids.js';
 import { safePrint } from './redact.js';
+import { createGoIndex, isGoPath, isGoTestPath, parseGoMod } from './resolve-go.js';
 import { createPythonIndex, PYTHON_BUILTIN_CLASSES, type PyTarget } from './resolve-python.js';
 import { CONFIDENCE, REL_WEIGHTS, type Entity, type RelType, type Relationship, type Unresolved } from './schema.js';
 
 /** Resolution never touches the disk: files live under this virtual root. */
 const ROOT = '/kg-root';
 const MAX_LINES_KEPT = 20;
+/** Go's predeclared types: embedding one is not a link to anything in the repo. */
+const GO_PREDECLARED = new Set(['error', 'any', 'comparable', 'string', 'bool', 'byte', 'rune', 'int', 'int8', 'int16', 'int32', 'int64', 'uint', 'uint8', 'uint16', 'uint32', 'uint64', 'uintptr', 'float32', 'float64', 'complex64', 'complex128']);
 
 // ---------------------------------------------------------------------------------------------
 // Resolver configuration: the few facts about package.json and tsconfig that module resolution needs.
@@ -34,6 +37,8 @@ export interface ResolverConfig {
   /** Keyed by repo-relative path of each scanned package.json. */
   packageJsons: Record<string, PackageInfo>;
   workspaces: { name: string; dir: string }[];
+  /** Each scanned go.mod: where it lives and the module path it declares. Absent when the repo has none. */
+  goModules?: { dir: string; module: string }[];
 }
 
 const LENIENT_OPTIONS: ts.CompilerOptions = {
@@ -86,6 +91,13 @@ export function deriveResolverConfig(files: readonly { path: string; content: st
     if (path === 'package.json') rootWorkspaces = p.workspaces;
   }
 
+  const goModules: { dir: string; module: string }[] = [];
+  for (const [path, content] of [...text].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
+    if (path.slice(path.lastIndexOf('/') + 1) !== 'go.mod') continue;
+    const module = parseGoMod(content);
+    if (module) goModules.push({ dir: dirOf(path), module });
+  }
+
   const workspaces: { name: string; dir: string }[] = [];
   const positive = rootWorkspaces.filter((g) => !g.startsWith('!')).map((g) => g.replace(/^\.\//, '').replace(/\/$/, ''));
   const negative = rootWorkspaces.filter((g) => g.startsWith('!')).map((g) => g.slice(1).replace(/^\.\//, '').replace(/\/$/, ''));
@@ -126,7 +138,7 @@ export function deriveResolverConfig(files: readonly { path: string; content: st
     options.paths = paths;
     if (options.pathsBasePath === undefined && options.baseUrl === undefined) options.pathsBasePath = ROOT;
   }
-  return { options: options as Record<string, unknown>, packageJsons, workspaces };
+  return { options: options as Record<string, unknown>, packageJsons, workspaces, ...(goModules.length > 0 ? { goModules } : {}) };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -191,7 +203,7 @@ interface Binding {
   local: string;
   imported: string;
 }
-type NameBinding = { kind: 'internal'; path: string; imported: string } | { kind: 'external' };
+type NameBinding = { kind: 'internal'; path: string; imported: string } | { kind: 'external' } | { kind: 'package'; dir: string };
 
 type Lookup = { kind: 'ok'; entity: Entity } | { kind: 'dropped'; why: 'external' | 'global' } | { kind: 'unresolved'; reason: string };
 
@@ -236,7 +248,8 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
       if (!m.has(q)) m.set(q, e);
       byQualified.set(e.file_path, m);
     }
-    if (e.metadata.parentId === entityId('file', e.file_path)) {
+    // A Go method names its type's file when the type is declared elsewhere; it is still not a package-level name.
+    if (e.metadata.parentId === entityId('file', e.file_path) && e.kind !== 'method') {
       const m = topLevel.get(e.file_path) ?? new Map<string, Entity>();
       if (!m.has(e.name)) m.set(e.name, e);
       topLevel.set(e.file_path, m);
@@ -374,6 +387,65 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
   const isPython = (p: string): boolean => /\.pyi?$/.test(p);
   const pyIndex = createPythonIndex(filePaths);
 
+  // Go: a package is a directory; its files share one scope, and test files stay out of everyone else's.
+  const goFiles = [...filePaths].filter(isGoPath).sort();
+  const goIndex = createGoIndex(goFiles, config.goModules ?? []);
+  const goByDir = new Map<string, string[]>();
+  for (const p of goFiles) goByDir.set(dirOf(p), [...(goByDir.get(dirOf(p)) ?? []), p]);
+  const goPackageOf = (p: string): string => {
+    const v = byId.get(entityId('file', p))?.metadata.package;
+    return typeof v === 'string' ? v : '';
+  };
+  const goPackageFiles = (dir: string): string[] => (goByDir.get(dir) ?? []).filter((p) => !isGoTestPath(p));
+  /** The files whose top-level names `file` sees without an import: its own package, in its own directory. */
+  function goScope(file: string): string[] {
+    const pkg = goPackageOf(file);
+    const test = isGoTestPath(file);
+    return (goByDir.get(dirOf(file)) ?? []).filter((p) => (test || !isGoTestPath(p)) && goPackageOf(p) === pkg);
+  }
+  function goPackageName(dir: string): string | undefined {
+    for (const p of goPackageFiles(dir)) {
+      const n = goPackageOf(p);
+      if (n !== '') return n;
+    }
+    return undefined;
+  }
+
+  function resolveGoImport(ref: RawRef, path: string): void {
+    const target = goIndex.resolve(ref.targetText);
+    if (target.kind === 'unresolved') {
+      addUnresolved(ref.type, ref, target.reason);
+      return;
+    }
+    const alias = typeof ref.metadata.alias === 'string' ? ref.metadata.alias : undefined;
+    const guessed = typeof ref.metadata.name === 'string' ? ref.metadata.name : '';
+    const binds = ref.metadata.blank !== true && ref.metadata.dot !== true;
+    const uses = (ref.metadata.uses as string[] | undefined) ?? [];
+    let local: string | undefined;
+    let binding: NameBinding;
+    if (target.kind === 'external') {
+      addEdge(ref.type, ref.sourceId, externalEntity(target.name, target.builtin, ref), CONFIDENCE.resolved, ref, { form: 'import' });
+      local = alias ?? guessed;
+      binding = { kind: 'external' };
+    } else {
+      const all = goPackageFiles(target.dir);
+      // An import names a package, not a file: link the files that declare what this file uses, else the whole package.
+      const hits = binds ? all.filter((p) => uses.some((u) => topLevel.get(p)?.has(u))) : [];
+      const targets = hits.length > 0 ? hits : all;
+      if (targets.length === 0) {
+        addUnresolved(ref.type, ref, 'module-not-found');
+        return;
+      }
+      for (const t of targets) addEdge(ref.type, ref.sourceId, entityId('file', t), hits.length > 0 ? CONFIDENCE.resolved : CONFIDENCE.heuristic, ref, { form: 'import' });
+      local = alias ?? goPackageName(target.dir) ?? guessed;
+      binding = { kind: 'package', dir: target.dir };
+    }
+    if (!binds || local === '') return;
+    const m = importBindings.get(path) ?? new Map<string, NameBinding>();
+    if (!m.has(local)) m.set(local, binding);
+    importBindings.set(path, m);
+  }
+
   /** Python has its own module rules, so it never goes through the TypeScript resolver. */
   function resolvePythonImport(ref: RawRef, path: string): void {
     const form = String(ref.metadata.form ?? 'import');
@@ -419,6 +491,10 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
     }
     if (isPython(src.file_path)) {
       resolvePythonImport(ref, src.file_path);
+      continue;
+    }
+    if (isGoPath(src.file_path)) {
+      resolveGoImport(ref, src.file_path);
       continue;
     }
     const res = resolveModule(ref.targetText, src.file_path);
@@ -540,6 +616,8 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
         if (!next) return { kind: 'unresolved', reason: 'symbol-not-found' };
         cur = next;
       } else {
+        // A member of a Go package-level variable depends on the variable's type, which is not tracked: not missing, unknowable.
+        if (cur.kind === 'variable' && cur.file_path && isGoPath(cur.file_path)) return { kind: 'dropped', why: 'global' };
         const q = parseEntityId(cur.id).qualified;
         const next = q !== undefined && cur.file_path ? byQualified.get(cur.file_path)?.get(`${q}.${name}`) : undefined;
         if (!next) return { kind: 'unresolved', reason: 'symbol-not-found' };
@@ -556,6 +634,15 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
     if (local) return descend(local, rest);
     const b = importBindings.get(file)?.get(head);
     if (b?.kind === 'external') return { kind: 'dropped', why: 'external' };
+    if (b?.kind === 'package') {
+      const [name, ...more] = rest;
+      if (name === undefined) return { kind: 'dropped', why: 'global' };
+      for (const p of goPackageFiles(b.dir)) {
+        const e = topLevel.get(p)?.get(name);
+        if (e) return descend(e, more);
+      }
+      return { kind: 'unresolved', reason: 'symbol-not-found' };
+    }
     if (b?.kind === 'internal') {
       if (b.imported === '*') {
         const target = byId.get(entityId('file', b.path));
@@ -564,6 +651,13 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
       const id = exportsOf(b.path).get(b.imported);
       const e = id ? byId.get(id) : undefined;
       return e ? descend(e, rest) : { kind: 'unresolved', reason: 'symbol-not-found' };
+    }
+    if (isGoPath(file)) {
+      for (const p of goScope(file)) {
+        const e = topLevel.get(p)?.get(head);
+        if (e) return descend(e, rest);
+      }
+      if (mode === 'heritage' && GO_PREDECLARED.has(head)) return { kind: 'dropped', why: 'global' };
     }
     if (mode === 'heritage' && isPython(file) && PYTHON_BUILTIN_CLASSES.has(head)) return { kind: 'dropped', why: 'global' };
     if (mode === 'heritage' && !GLOBALS.has(head)) return { kind: 'unresolved', reason: 'symbol-not-found' };
@@ -586,7 +680,14 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
       if (ref.targetText.startsWith('this.')) {
         const parent = typeof src.metadata.parentId === 'string' ? byId.get(src.metadata.parentId) : undefined;
         const q = parent ? parseEntityId(parent.id).qualified : undefined;
-        const m = q !== undefined ? byQualified.get(file)?.get(`${q}.${ref.targetText.slice(5)}`) : undefined;
+        let m = q !== undefined ? byQualified.get(file)?.get(`${q}.${ref.targetText.slice(5)}`) : undefined;
+        // A Go method's type may live in another file of the package.
+        if (!m && isGoPath(file) && typeof src.metadata.receiver === 'string') {
+          for (const p of goScope(file)) {
+            m = byQualified.get(p)?.get(`${src.metadata.receiver}.${ref.targetText.slice(5)}`);
+            if (m) break;
+          }
+        }
         target = m ? { kind: 'ok', entity: m } : { kind: 'dropped', why: 'global' };
         if (!m) {
           dropped.unknownMember++;

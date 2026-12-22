@@ -163,6 +163,16 @@ describe('extractDocument: prose is not markdown links', () => {
 });
 
 describe('extractDocument: limits and hostile input', () => {
+  it('never turns a secret-shaped string into a term, and still finds the names around it', () => {
+    // Built at run time: no secret-shaped literal in the repo.
+    const keys = ['sk-' + 'Zq'.repeat(20), 'gh' + 'p_' + 'Kx'.repeat(15), 'AK' + 'IA' + 'QWERTYUIOPASDFGH', 'pass' + 'word = Hunter' + 'Pass99'];
+    const text = keys.map((k) => `Ada Lovelace used ${k} to reach Charles Babbage.`).join('\n\n');
+    const ex = extractDocument(doc('s.txt', text));
+    const terms = mentions(ex).map((m) => m[1]);
+    expect(terms).toEqual(['ada lovelace', 'charles babbage', 'reach', 'used']); // the two names, and the two words repeated four times
+    expect(JSON.stringify(ex)).not.toMatch(/ZqZq|KxKx|QWERTYUIOP|HunterPass/);
+  });
+
   it('keeps the 200 most frequent terms, ties broken by key', () => {
     const paras: string[] = [];
     for (let i = 0; i < 250; i++) for (let n = 0; n < 250 - i; n++) paras.push(`We saw Item${i} Thing${i}.`);

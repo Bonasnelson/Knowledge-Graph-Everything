@@ -1,5 +1,5 @@
 import { termId } from '../ids.js';
-import { evidenceSnippet, safePrint } from '../redact.js';
+import { evidenceSnippet, maskSecrets, safePrint } from '../redact.js';
 import type { Extraction, RawRef } from '../contracts.js';
 import type { ScanFile } from '../scan.js';
 import { cmp } from './common.js';
@@ -119,7 +119,7 @@ function paragraphsOf(content: string, sectionLines: number[]): Paragraph[] {
       flush();
       continue;
     }
-    let text = line.replace(MARKER, '');
+    let text = maskSecrets(line).replace(MARKER, '');
     for (const re of MASK) text = text.replace(re, (m) => ' '.repeat(m.length));
     text = text.trim();
     if (text === '') continue;
