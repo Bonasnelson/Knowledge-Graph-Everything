@@ -21,7 +21,7 @@
   // Colours are literals because Sigma draws them in WebGL; they match the tokens in styles/tokens.css.
   const LIME = '#c6f432';
   const INK = '#ecece9';
-  const LABEL = '#a1a3a7';
+  const LABEL = '#d4d4d0';
   const EDGE = 'rgba(255,255,255,0.10)';
   const FADED = '#1c1d21';
   const FADED_EDGE = 'rgba(255,255,255,0.04)';
@@ -51,7 +51,7 @@
       const radius = Math.sqrt(i + 1) * 2;
       g.addNode(n.id, {
         x: Math.cos(angle) * radius, y: Math.sin(angle) * radius, size: n.size, label: n.label, color: n.color,
-        labelFont: LABEL_FONT, labelSize: 12, labelColor: LABEL, hub: hubs.has(n.id), tinted: tint(n.color),
+        labelFont: LABEL_FONT, labelSize: 13, labelColor: LABEL, hub: hubs.has(n.id), tinted: tint(n.color),
         // A soft halo in the kind colour; the blur grows with the degree.
         backdropVisibility: 'visible', backdropArea: 'node', backdropPadding: 2, backdropCornerRadius: 24,
         backdropColor: rgba(n.color, 0.1), backdropShadowColor: rgba(n.color, 0.55), backdropShadowBlur: (6 + Math.min(14, Math.sqrt(n.degree) * 3)) * k,
@@ -72,8 +72,8 @@
 
   $effect(() => {
     const g = build(view);
-    // Halos are drawn in pixels: on a phone-sized canvas or with hundreds of nodes they merge into blobs, so they are off there.
-    const halos = g.order <= 300 && Math.min(container.clientWidth, container.clientHeight) >= 420;
+    // No blur: nodes stay crisp so labels and edges read at any size.
+    const halos = false;
     const s = new Sigma(g, container, {
       settings: { renderEdgeLabels: false, labelDensity: 0.6, labelRenderedSizeThreshold: 0, minCameraRatio: 0.05, maxCameraRatio: 20 },
       // Sigma 4 reads the label and halo fields from the display data, so the per-node attributes are passed on here.
@@ -86,7 +86,7 @@
           backdropColor: a.backdropColor as string, backdropShadowColor: a.backdropShadowColor as string, backdropShadowBlur: a.backdropShadowBlur as number,
         };
         if (node === look.selected) {
-          return { ...base, zIndex: 2, backdropVisibility: 'visible', labelVisibility: 'visible', labelColor: INK, backdropColor: rgba(LIME, 0.08), backdropShadowColor: rgba(LIME, 0.6), backdropShadowBlur: 18, backdropPadding: 4, backdropBorderColor: LIME, backdropBorderWidth: 1.5 };
+          return { ...base, zIndex: 2, backdropVisibility: 'visible', labelVisibility: 'visible', labelColor: INK, backdropColor: rgba(LIME, 0.08), backdropShadowColor: rgba(LIME, 0), backdropShadowBlur: 0, backdropPadding: 4, backdropBorderColor: LIME, backdropBorderWidth: 1.5 };
         }
         if (look.dim) return look.highlight.has(node) ? { ...base, zIndex: 1, labelVisibility: 'visible' } : faded;
         if (look.selected !== undefined) return look.near.has(node) ? { ...base, zIndex: 1, color: a.tinted as string } : faded;

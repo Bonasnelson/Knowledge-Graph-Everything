@@ -18,7 +18,7 @@
 .view {
   position: relative; min-height: 0; overflow: hidden;
   /* the one soft wash, behind the graph only */
-  background: radial-gradient(ellipse 60% 55% at 50% 48%, color-mix(in srgb, var(--accent) 4.5%, transparent), color-mix(in srgb, var(--ink) 1.5%, transparent) 55%, transparent 80%), var(--bg);
+  background: var(--bg);
 }
 .canvas { position: absolute; inset: 0; }
 

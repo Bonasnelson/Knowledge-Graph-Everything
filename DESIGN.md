@@ -29,7 +29,7 @@ A survey instrument at night. Someone has a pile of documents or a repository an
 
 ## Direction
 - **Character:** exact, calm, data-first. Not playful, not marketing.
-- **Moment:** the graph canvas. Coloured halo nodes, a few labelled hubs, quiet edges, a lime ring on the selection.
+- **Moment:** the graph canvas. Crisp coloured nodes, a few labelled hubs, quiet edges, a lime ring on the selection.
 - **Signature:** mono micro-labels and keycaps (`/` to search). Used consistently, nowhere else decorated.
 - **References:** instrument-panel dashboards with bento cards, hairline borders, big light numbers.
 
@@ -39,7 +39,7 @@ A survey instrument at night. Someone has a pile of documents or a repository an
 - One accent, lime. Allowed on: the primary button, the selected item or tab, the selection ring in the graph, links, focus ring. Text on it is `--accent-ink`.
 - `--warn` orange only for the notice dot, errors and destructive states.
 - Graph kind colours are the only other hues; each means one kind (see `src/lib/view.ts`).
-- No gradients on the chrome, no gradient text, no purple, no glow on buttons, cards or tabs. Glow exists only inside the graph canvas (node halos, one soft radial wash).
+- No gradients on the chrome, no gradient text, no purple, no glow on buttons, cards or tabs. No blur or glow anywhere; the graph is drawn crisp.
 
 ## Type
 - UI in the system sans, weights 400 and 500 only. Sizes: 11 (mono label), 13 (secondary), 15 (body), 20 (card title), 28 (stat number), 40 (start headline).
