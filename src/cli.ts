@@ -7,6 +7,9 @@ import { pathToFileURL } from 'node:url';
 import { Command, CommanderError, Option } from 'commander';
 import { AnalysisError, cycles, hubs, impact, type CycleScope } from './analysis.js';
 import { pastedTextFile } from './core/documents/index.js';
+import { LlmError, type LlmClient } from './core/llm/client.js';
+import { createAnthropicClient, DEFAULT_MODEL } from './llm/anthropic.js';
+import { prepareLlmFiles } from './llm/prepare.js';
 import { BuildError, buildGraph, updateGraph, type BuildReport } from './build.js';
 import { searchGraph, SearchError, MAX_SEARCH_LIMIT } from './search.js';
 import { createAgentDbEmbedder, embedderForSearch, embedGraph, EmbedError, semanticSearch, type Embedder } from './embed.js';
@@ -29,6 +32,10 @@ export interface Io {
   embedder?: () => Promise<Embedder>;
   /** Standard input as chunks. Missing or throwing when nothing is piped in. */
   stdin?: () => AsyncIterable<Uint8Array>;
+  /** Environment variables. Default: the process environment. */
+  env?: Record<string, string | undefined>;
+  /** Replaces the real model client; tests only. */
+  llmClient?: (options: { apiKey: string; model?: string }) => Promise<LlmClient>;
 }
 
 /** The most piped text `kg build --text` reads. */
@@ -115,11 +122,32 @@ export async function runCli(argv: string[], io: Io): Promise<number> {
       .option('--allow-broad-root', 'allow a drive root or home folder as the project root')
       .option('--documents', 'also read .txt, .pdf and .docx files, and find terms in them and in markdown')
       .option('--text', 'also read text from standard input (up to 5 MB) as pasted-text.txt')
-      .action(async (rootArg: string | undefined, o: { db?: string; json?: boolean; allowBroadRoot?: boolean; documents?: boolean; text?: boolean }) => {
+      .option('--llm', 'ask a model to find the entities and relations in documents (build only; needs ANTHROPIC_API_KEY; shows the cost first)')
+      .option('--llm-model <id>', `model for --llm (default ${DEFAULT_MODEL})`)
+      .option('--yes', 'with --llm: go ahead after the cost estimate')
+      .action(async (rootArg: string | undefined, o: { db?: string; json?: boolean; allowBroadRoot?: boolean; documents?: boolean; text?: boolean; llm?: boolean; llmModel?: string; yes?: boolean }) => {
         const root = resolve(io.cwd, rootArg ?? '.');
+        if (o.llm) {
+          if (mode !== 'build') throw new CliError('--llm works with "kg build" only: "kg update" would keep the old answers for unchanged files.');
+          if (!o.documents && !o.text) throw new CliError('--llm needs --documents or --text: it reads documents, not code.');
+        }
         const user = await loadConfigFile(root);
         const run = mode === 'build' ? buildGraph : updateGraph;
-        const extraFiles = o.text ? [await pastedTextFile(await readStdinText(io))] : undefined;
+        let extraFiles = o.text ? [await pastedTextFile(await readStdinText(io))] : undefined;
+        if (o.llm) {
+          // The key comes from the environment only: an option would end up in shell history and process lists.
+          const apiKey = (io.env ?? process.env).ANTHROPIC_API_KEY?.trim();
+          if (apiKey === undefined || apiKey === '') throw new CliError('--llm needs your key in the ANTHROPIC_API_KEY environment variable.');
+          try {
+            const client = await (io.llmClient ?? createAnthropicClient)({ apiKey, model: o.llmModel });
+            const prepared = await prepareLlmFiles({ root, user, allowBroadRoot: o.allowBroadRoot, extraFiles, client, confirmed: !!o.yes, out: io.out, err: io.err });
+            if (prepared.files === undefined) return;
+            extraFiles = prepared.files;
+          } catch (e) {
+            if (e instanceof LlmError) throw new CliError(safePrint(e.message));
+            throw e;
+          }
+        }
         const report: BuildReport = await run({ root, dbPath: o.db ? resolve(io.cwd, o.db) : undefined, user, allowBroadRoot: o.allowBroadRoot, documents: o.documents, extraFiles });
         emit(report, () => formatBuild(mode, report), !!o.json);
       });
