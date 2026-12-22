@@ -9,6 +9,7 @@ import { DocumentError } from './core/documents/errors.js';
 import { documentKindOf, readDocumentFile } from './core/documents/index.js';
 import type { PdfJs } from './core/documents/pdf.js';
 import { loadPdfJs } from './core/documents/pdf-node.js';
+import type { LlmExtraction } from './core/llm/types.js';
 
 export type SkipReason =
   | 'secret-deny-list'
@@ -32,6 +33,8 @@ export interface ScanFile {
   content: string;
   /** Things worth telling the user about a document, such as "no text found". Absent for code. */
   notes?: string[];
+  /** A checked LLM extraction for this document. When present it replaces the local term heuristics. */
+  llm?: LlmExtraction;
 }
 export interface Skipped {
   path: string;

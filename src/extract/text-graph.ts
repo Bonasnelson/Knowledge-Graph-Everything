@@ -2,6 +2,7 @@ import { termId } from '../ids.js';
 import { evidenceSnippet, maskSecrets, safePrint } from '../redact.js';
 import type { Extraction, RawRef } from '../contracts.js';
 import type { ScanFile } from '../scan.js';
+import { LLM_ENTITY_TYPES, type LlmExtraction } from '../core/llm/types.js';
 import { cmp } from './common.js';
 import { extractMarkdown } from './markdown.js';
 
@@ -204,6 +205,100 @@ function displayName(t: Tally): string {
   return safePrint(best);
 }
 
+const MAX_LLM_ENTITIES = 500;
+const MAX_LLM_RELATIONS = 1000;
+const MAX_LLM_MENTIONS = 50;
+const MAX_ALIASES = 10;
+
+/** The key of a name: how two spellings of one entity meet. Same shape as the keys the local extractor makes. */
+export function termKeyOf(name: string): string {
+  return safePrint(name).normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim().slice(0, MAX_KEY_LENGTH);
+}
+
+/**
+ * Refs for a document whose terms came from the model. The same ref shapes as the local extractor, plus the
+ * kind, description and aliases, and a predicate on `relates-to`. Names and quotes were checked against the
+ * text before they got here; they are still treated as untrusted (the resolver and exporters sanitise them).
+ */
+function refsFromLlm(llm: LlmExtraction, sections: { id: string; line: number }[], fileId: string, filePath: string): RawRef[] {
+  const sourceFor = (line: number): string => {
+    let id = fileId;
+    for (const s of sections) if (s.line <= line) id = s.id;
+    return id;
+  };
+  const refs: RawRef[] = [];
+  const byKey = new Map<string, string>(); // any spelling (name or alias) -> the entity's key
+  const entities = llm.entities.slice(0, MAX_LLM_ENTITIES);
+  for (const e of entities) {
+    const key = termKeyOf(e.name);
+    if (key !== '' && !byKey.has(key)) byKey.set(key, key);
+  }
+  for (const e of entities) {
+    const key = termKeyOf(e.name);
+    if (key === '') continue;
+    for (const a of e.aliases.slice(0, MAX_ALIASES)) {
+      const ak = termKeyOf(a);
+      if (ak !== '' && !byKey.has(ak)) byKey.set(ak, key);
+    }
+  }
+  const aliasList = (e: LlmExtraction['entities'][number], key: string): string[] =>
+    [...new Set(e.aliases.slice(0, MAX_ALIASES).map((a) => safePrint(a).slice(0, MAX_KEY_LENGTH)).filter((a) => a !== '' && termKeyOf(a) !== key))].sort(cmp);
+  for (const e of entities) {
+    const key = termKeyOf(e.name);
+    if (key === '' || e.mentions.length === 0) continue;
+    const kind = LLM_ENTITY_TYPES.includes(e.type) ? e.type : 'term';
+    const per = new Map<string, { count: number; lines: number[]; line: number; evidence: string }>();
+    for (const m of e.mentions.slice(0, MAX_LLM_MENTIONS)) {
+      const source = sourceFor(m.line);
+      const hit = per.get(source);
+      if (!hit) per.set(source, { count: 1, lines: [m.line], line: m.line, evidence: evidenceOf(m.evidence) });
+      else {
+        hit.count++;
+        if (!hit.lines.includes(m.line)) hit.lines.push(m.line);
+        if (m.line < hit.line) {
+          hit.line = m.line;
+          hit.evidence = evidenceOf(m.evidence);
+        }
+      }
+    }
+    for (const [source, h] of [...per.entries()].sort((a, b) => a[1].line - b[1].line || cmp(a[0], b[0]))) {
+      refs.push({
+        type: 'mentions',
+        sourceId: source,
+        targetText: key,
+        line: h.line,
+        evidence: h.evidence,
+        metadata: {
+          term: safePrint(e.name).slice(0, 200),
+          key,
+          termKind: kind,
+          count: h.count,
+          lines: h.lines.sort((a, b) => a - b).slice(0, MAX_LINES_PER_REF),
+          description: safePrint(e.description).slice(0, 300),
+          aliases: aliasList(e, key),
+          llm: true,
+        },
+      });
+    }
+  }
+  const known = new Set(refs.map((r) => r.targetText));
+  for (const r of llm.relations.slice(0, MAX_LLM_RELATIONS)) {
+    const a = byKey.get(termKeyOf(r.source));
+    const b = byKey.get(termKeyOf(r.target));
+    const predicate = safePrint(r.predicate).slice(0, 100).trim();
+    if (a === undefined || b === undefined || a === b || !known.has(a) || !known.has(b) || predicate === '') continue;
+    refs.push({
+      type: 'relates-to',
+      sourceId: termId(a),
+      targetText: b,
+      line: r.line,
+      evidence: evidenceOf(r.evidence),
+      metadata: { predicate, count: 1, llm: true, file: filePath },
+    });
+  }
+  return refs;
+}
+
 /**
  * Sections and terms for one document. For `language: 'markdown'` link and code references are kept
  * (they are real links); for plain text, PDF and Word text they are dropped, as prose has none.
@@ -214,6 +309,11 @@ export function extractDocument(file: ScanFile): Extraction {
   const refs: RawRef[] = file.language === 'markdown' ? [...base.refs] : [];
   const sections = base.entities.filter((e) => e.kind === 'section');
   const fileId = base.entities[0]!.id;
+  if (file.llm !== undefined) {
+    if (file.llm.notes.length > 0) base.entities[0]!.metadata.llmNotes = file.llm.notes.map((n) => safePrint(n).slice(0, 300));
+    const where = sections.map((s) => ({ id: s.id, line: s.line_start ?? 0 })).sort((a, b) => a.line - b.line);
+    return { entities: base.entities, refs: [...refs, ...refsFromLlm(file.llm, where, fileId, file.path)] };
+  }
   const sourceId = (index: number): string => (index < 0 ? fileId : sections[index]!.id);
 
   const paragraphs = paragraphsOf(file.content, sections.map((s) => s.line_start ?? 0));

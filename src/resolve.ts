@@ -7,7 +7,7 @@ import { dirId, entityId, externalId, normalizePath, parseEntityId, projectId, r
 import { safePrint } from './redact.js';
 import { createGoIndex, isGoPath, isGoTestPath, parseGoMod } from './resolve-go.js';
 import { createPythonIndex, PYTHON_BUILTIN_CLASSES, type PyTarget } from './resolve-python.js';
-import { CONFIDENCE, REL_WEIGHTS, type Entity, type RelType, type Relationship, type Unresolved } from './schema.js';
+import { CONFIDENCE, GLOBAL_KINDS, REL_WEIGHTS, type Entity, type EntityKind, type RelType, type Relationship, type Unresolved } from './schema.js';
 
 /** Resolution never touches the disk: files live under this virtual root. */
 const ROOT = '/kg-root';
@@ -218,6 +218,8 @@ interface EdgeAcc {
   lines: Set<number>;
   /** Sum of the refs' counts: mentions and relates-to only. */
   count: number;
+  /** What a model said links the two ends of a relates-to edge. Absent for co-occurrence. */
+  predicate?: string;
   specifiers: string[];
   forms: Set<string>;
   groups: Set<string>;
@@ -330,9 +332,9 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
     target: string,
     confidence: number,
     ref: RawRef,
-    extra: { specifiers?: string[]; form?: string; group?: string; dynamic?: boolean; file?: string } = {},
+    extra: { specifiers?: string[]; form?: string; group?: string; dynamic?: boolean; file?: string; predicate?: string } = {},
   ): void {
-    const key = `${type}|${source}|${target}`;
+    const key = extra.predicate === undefined ? `${type}|${source}|${target}` : `${type}|${source}|${target}|${extra.predicate}`;
     let e = edges.get(key);
     const lines = (ref.metadata.lines as number[] | undefined) ?? (ref.line !== undefined ? [ref.line] : []);
     if (!e) {
@@ -346,6 +348,7 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
         evidence: ref.evidence,
         lines: new Set(),
         count: 0,
+        ...(extra.predicate === undefined ? {} : { predicate: extra.predicate }),
         specifiers: [],
         forms: new Set(),
         groups: new Set(),
@@ -800,7 +803,7 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
 
   // ---- Document terms ---------------------------------------------------------------------------
   // Terms are global: one entity per key, however many documents mention it. The extractors only emit refs.
-  const termTally = new Map<string, { names: Map<string, number> }>();
+  const termTally = new Map<string, { names: Map<string, number>; kinds: Map<string, number>; description: string; aliases: Set<string> }>();
   for (const ref of refs) {
     if (ref.type !== 'mentions') continue;
     const src = byId.get(ref.sourceId);
@@ -809,16 +812,29 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
       continue;
     }
     let t = termTally.get(ref.targetText);
-    if (!t) termTally.set(ref.targetText, (t = { names: new Map() }));
+    if (!t) termTally.set(ref.targetText, (t = { names: new Map(), kinds: new Map(), description: '', aliases: new Set() }));
     const name = safePrint(typeof ref.metadata.term === 'string' ? ref.metadata.term : ref.targetText).slice(0, 200);
     const n = typeof ref.metadata.count === 'number' && ref.metadata.count > 0 ? Math.floor(ref.metadata.count) : 1;
     t.names.set(name, (t.names.get(name) ?? 0) + n);
+    const kind = ref.metadata.termKind;
+    if (typeof kind === 'string' && kind !== 'term' && (GLOBAL_KINDS as readonly string[]).includes(kind)) t.kinds.set(kind, (t.kinds.get(kind) ?? 0) + n);
+    const description = ref.metadata.description;
+    if (t.description === '' && typeof description === 'string') t.description = safePrint(description).slice(0, 300);
+    if (Array.isArray(ref.metadata.aliases)) {
+      for (const a of ref.metadata.aliases) if (typeof a === 'string' && t.aliases.size < 20) t.aliases.add(safePrint(a).slice(0, 100));
+    }
   }
   const terms = new Map<string, Entity>();
   for (const [key, t] of [...termTally.entries()].sort((a, b) => cmp(a[0], b[0]))) {
     // The spelling used most often; on a tie the one that sorts first.
     const name = [...t.names.entries()].sort((a, b) => b[1] - a[1] || cmp(a[0], b[0]))[0]![0];
-    terms.set(termId(key), { id: termId(key), name, kind: 'term', metadata: { key } });
+    // A kind the model chose beats the generic "term"; between two chosen kinds, the one named more often.
+    const kind = ([...t.kinds.entries()].sort((a, b) => b[1] - a[1] || cmp(a[0], b[0]))[0]?.[0] ?? 'term') as EntityKind;
+    const metadata: Record<string, unknown> = { key };
+    if (t.description !== '') metadata.description = t.description;
+    const aliases = [...t.aliases].filter((a) => a !== '' && a !== name).sort(cmp);
+    if (aliases.length > 0) metadata.aliases = aliases;
+    terms.set(termId(key), { id: termId(key), name, kind, metadata });
   }
   for (const ref of refs) {
     if (ref.type !== 'mentions') continue;
@@ -837,9 +853,17 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
     if (!terms.has(from) || !terms.has(to)) addUnresolved('relates-to', r, 'term-not-found');
     else if (from === to) dropped.noSource++;
     else {
-      const [a, b] = from < to ? [from, to] : [to, from];
-      const seen = edges.has(`relates-to|${a}|${b}`);
-      addEdge('relates-to', a, b, CONFIDENCE.heuristic, seen ? { ...r, line: undefined } : r, file !== '' && byId.has(entityId('file', file)) ? { file } : {});
+      const named = typeof r.metadata.predicate === 'string' && r.metadata.predicate !== 'co-occurs' ? safePrint(r.metadata.predicate).slice(0, 100).trim() : '';
+      const fileExtra = file !== '' && byId.has(entityId('file', file)) ? { file } : {};
+      if (named !== '') {
+        // A relation a model named has a direction and a predicate of its own: no swapping, one edge per predicate.
+        const seen = edges.has(`relates-to|${from}|${to}|${named}`);
+        addEdge('relates-to', from, to, CONFIDENCE.heuristic, seen ? { ...r, line: undefined } : r, { ...fileExtra, predicate: named });
+      } else {
+        const [a, b] = from < to ? [from, to] : [to, from];
+        const seen = edges.has(`relates-to|${a}|${b}`);
+        addEdge('relates-to', a, b, CONFIDENCE.heuristic, seen ? { ...r, line: undefined } : r, fileExtra);
+      }
     }
   }
 
@@ -883,7 +907,7 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
   const relationships: Relationship[] = [...contains];
   for (const e of edges.values()) {
     const rel: Relationship = {
-      id: relationshipId(e.type, e.source, e.target, e.file ?? ''),
+      id: relationshipId(e.type, e.source, e.target, (e.file ?? '') + (e.predicate === undefined ? '' : `|${e.predicate}`)),
       source_entity_id: e.source,
       target_entity_id: e.target,
       relationship_type: e.type,
@@ -903,7 +927,7 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
     }
     if (e.type === 'mentions') rel.metadata.count = e.count;
     if (e.type === 'relates-to') {
-      rel.metadata.predicate = 'co-occurs';
+      rel.metadata.predicate = e.predicate ?? 'co-occurs';
       rel.metadata.count = e.count;
     }
     if (e.groups.size > 0) rel.metadata.groups = [...e.groups].sort();
