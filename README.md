@@ -23,6 +23,7 @@ One canonical knowledge graph of a codebase, with evidence for every edge, expor
 - [Documents and text](#documents-and-text)
 - [Model extraction](#model-extraction-optional)
 - [Graph Studio (web app)](#graph-studio-web-app)
+- [Graph Studio (desktop app)](#graph-studio-desktop-app)
 - [Use as a library](#use-as-a-library)
 - [Security](#security)
 - [How it works](#how-it-works)
@@ -223,6 +224,21 @@ npm run build     # static site in apps/ui/dist
 Drop files or a folder, or paste a long text, and see the graph. Everything runs in the browser, in a worker: the files do not leave the page. Search, open an item to see its links with evidence quotes, view hubs, cycles and impact, and export any format as a zip. "Improve with a model" is optional: the page counts tokens on the device, shows the cost range, and only calls the model after you confirm. The key stays in memory and is cleared after the run. The built page allows connections only to itself and `https://api.anthropic.com`.
 
 At most 2,500 items are drawn (the best connected); search, analysis and export use all of them, and the page says how many are hidden. PDF reading uses pdf.js.
+
+## Graph Studio (desktop app)
+
+A Windows program (Tauri 2, Rust) that shows the same screens as the web app, with native help where a browser is limited. It needs Rust (MSVC toolchain) and WebView2.
+
+```sh
+cd apps/desktop && npm install
+npx tauri build      # NSIS installer under src-tauri/target/release/bundle
+cargo test           # in apps/desktop/src-tauri: the native rules
+```
+
+- **Folders**: "Choose a folder" opens the system dialog. Rust walks the folder (honouring `.gitignore`, skipping dependency and build folders, at most 5,000 files) and the page can read only files from that list.
+- **Model key**: kept in the Windows credential store. The page and its worker never see it: model requests go to Rust, which allows only the two message paths of the API, adds the key and sends them.
+- **Export**: "Save to folder" unpacks the export into a new folder you choose (never over an existing one; paths that leave the folder are refused), or "Save as zip".
+- Text extraction and graph building are the same TypeScript as the web app. The installer is not signed, so Windows SmartScreen will warn.
 
 ## Use as a library
 
