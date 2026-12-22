@@ -20,6 +20,7 @@ One canonical knowledge graph of a codebase, with evidence for every edge, expor
 - [Language support](#language-support)
 - [The graph model](#the-graph-model)
 - [Commands](#commands)
+- [Questions about a change](#questions-about-a-change)
 - [Export formats](#export-formats)
 - [Architecture rules](#architecture-rules)
 - [Agent access (MCP)](#agent-access-mcp)
@@ -125,6 +126,10 @@ A validation step runs before storage and rejects structurally impossible edges 
 | `kg analyze impact <entity>` | Everything that depends on a file or symbol, directly or indirectly, with depth and lowest confidence. `--include-types` also follows type-only edges. |
 | `kg analyze neighbors <entity>` | Entities directly connected to a file or symbol. |
 | `kg analyze hubs` | The most connected entities. |
+| `kg analyze unused` | Exported symbols and files that nothing depends on: candidates for removal, not proof. `--include-types` adds interfaces and types. |
+| `kg path <from> <to>` | The shortest dependency chain from one file or symbol to another, with the line behind each step. |
+| `kg changed [files...]` | What depends on changed files, and which test files reach them. `--since <git-ref>` takes the files from `git diff`. |
+| `kg diff <base> [head]` | Compare two graphs: added and removed dependencies, new cycles, new layer violations. `--markdown` for a pull-request comment, `--fail-on cycles,layers` for a CI gate. |
 | `kg export <format>` | Write the graph in another format into a folder. |
 | `kg search <query>` | Find entities by words in their name, path or description. |
 | `kg embed` | Optional: make a vector per entity for `kg search --semantic`. |
@@ -132,11 +137,29 @@ A validation step runs before storage and rejects structurally impossible edges 
 
 Common options: `--root <dir>` (project folder, default `.`), `--db <file>` (database, default `<root>/.kg/graph.db`), `--json`. `kg build` and `kg update` also take `--allow-broad-root`, `--documents`, `--text`, and (build only) `--llm`.
 
-Exit codes: `0` success, `1` error, `2` findings (cycles or layer violations). That makes the analyses usable as CI gates:
+Exit codes: `0` success, `1` error, `2` findings (cycles or layer violations, or a change that adds one with `kg diff --fail-on`). That makes the analyses usable as CI gates:
 
 ```sh
 kg build . && kg analyze cycles && kg analyze layers
 ```
+
+## Questions about a change
+
+**Why does A depend on B?** `kg path src/cli.ts src/sqlite.ts` prints the chain, one line per step, each with the import line it comes from and its confidence.
+
+**What do I need to re-test?** `kg changed --since origin/main` lists the files that git reports as changed (committed, staged, unstaged and untracked), everything that depends on them, and the test files among those. Name files instead of a ref with `kg changed src/store.ts`. `--runtime-only` ignores type-only dependants.
+
+**What did this branch change in the structure?** Build the graph on the base branch, keep its database, build again on your branch, then compare:
+
+```sh
+kg build . && cp .kg/graph.db base.db      # on the base branch
+git switch my-branch && kg build .
+kg diff base.db --markdown --fail-on cycles,layers
+```
+
+`kg diff` compares dependencies by what they connect, not by id, so a rebuild does not look like a change. It exits `2` when the change adds a cycle (`--fail-on cycles`) or crosses a layer rule (`--fail-on layers`, which needs `layers` in `kg.config.json`). `--markdown` prints a table and short lists that you can post as a pull-request comment.
+
+**What looks unused?** `kg analyze unused` lists exported functions, classes, enums and variables that no other file imports by name, and files nothing imports. Entry points, tests, declaration files and config files are not listed as unused files. Treat the list as candidates: dynamic imports, public APIs and files that a framework finds by name leave no edge.
 
 ## Export formats
 
