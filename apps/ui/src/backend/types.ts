@@ -95,6 +95,49 @@ export interface ImpactRow {
   kind: string;
   depth: number;
 }
+export interface GroupRow {
+  /** Position in the list; `GroupsResult.assign` refers to it. */
+  index: number;
+  /** The folder most of its files are in. */
+  name: string;
+  size: number;
+  /** Share of its links that stay inside the group, 0 to 1. */
+  cohesion: number;
+  /** The files, by id, so a click can bring them forward. */
+  files: string[];
+}
+export interface GroupsResult {
+  groups: GroupRow[];
+  /** How much more the groups keep to themselves than chance would; above 0.3 is a real structure. */
+  modularity: number;
+  /** Item id -> group index, for every item that sits in a grouped file. */
+  assign: Record<string, number>;
+}
+export interface UnusedRow {
+  id: string;
+  name: string;
+  kind: string;
+  file: string;
+  line?: number;
+  /** `no-dependants`: nothing depends on it. `tests-only`: only test files do. */
+  reason: 'no-dependants' | 'tests-only';
+  /** Prose mentions it, which often means a public API. */
+  documented: boolean;
+}
+export interface UnusedResult {
+  symbols: UnusedRow[];
+  files: UnusedRow[];
+}
+export interface PathStepRow {
+  from: string;
+  fromName: string;
+  to: string;
+  toName: string;
+  type: string;
+  line?: number;
+  evidence?: string;
+}
+export type PathResult = { found: false } | { found: true; steps: PathStepRow[]; ids: string[]; confidence: number };
 export interface ExportFile {
   name: string;
   bytes: Uint8Array;

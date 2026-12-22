@@ -117,3 +117,76 @@ describe('Service', () => {
     expect(first.summary.entities).toBeGreaterThan(0);
   });
 });
+
+// Two folders whose files call each other, joined by one import: a.ts -> b.ts -> c.ts -> lib/x.ts.
+const CODE = [
+  ['app/a.ts', "import { b } from './b';\nexport const a = () => b();\n"],
+  ['app/b.ts', "import { c } from './c';\nimport { a } from './a';\nexport const b = () => c() + String(a);\n"],
+  ['app/c.ts', "import { x } from '../lib/x';\nimport { b } from './b';\nexport const c = () => x() + String(b);\n"],
+  ['lib/x.ts', "import { y } from './y';\nimport { z } from './z';\nexport const x = () => y() + z();\nexport const dead = () => 1;\n"],
+  ['lib/y.ts', "import { z } from './z';\nexport const y = () => z();\n"],
+  ['lib/z.ts', "import { y } from './y';\nexport const z = () => String(y);\n"],
+] as const;
+const loadCode = async (s: Service) => {
+  await s.load({ files: CODE.map(([p, t]) => picked(p, t)), project: 'code' });
+  return s;
+};
+const idOf = async (s: Service, name: string) => (await s.search(name))[0]!.id;
+
+describe('Service: groups, unused code and paths', () => {
+  it('finds groups of files that depend on each other and says which group every item is in', async () => {
+    const s = await loadCode(service());
+    const g = await s.groups();
+    expect(g.groups.length).toBe(2);
+    expect(g.groups.map((r) => r.name).sort()).toEqual(['app', 'lib']);
+    expect(g.groups.every((r) => r.size === 3 && r.cohesion > 0 && r.cohesion <= 1)).toBe(true);
+    const a = await idOf(s, 'a.ts');
+    const b = await idOf(s, 'b.ts');
+    const x = await idOf(s, 'x.ts');
+    expect(g.assign[a]).toBe(g.assign[b]);
+    expect(g.assign[a]).not.toBe(g.assign[x]);
+  });
+
+  it('gives no groups for a graph of documents', async () => {
+    const s = service();
+    await load(s);
+    const g = await s.groups();
+    expect(g.groups).toEqual([]);
+    expect(g.assign).toEqual({});
+  });
+
+  it('lists exported code nothing depends on, by name, with its file', async () => {
+    const s = await loadCode(service());
+    const u = await s.unused();
+    const dead = u.symbols.find((r) => r.name === 'dead');
+    expect(dead?.file).toBe('lib/x.ts');
+    expect(dead?.reason).toBe('no-dependants');
+    expect(u.symbols.some((r) => r.name === 'x')).toBe(false);
+  });
+
+  it('lists nothing unused for documents', async () => {
+    const s = service();
+    await load(s);
+    expect(await s.unused()).toEqual({ symbols: [], files: [] });
+  });
+
+  it('finds how one file reaches another, and every item on the way', async () => {
+    const s = await loadCode(service());
+    const from = await idOf(s, 'a.ts');
+    const to = await idOf(s, 'x.ts');
+    const p = await s.path(from, to);
+    expect(p.found).toBe(true);
+    if (!p.found) return;
+    expect(p.steps.map((st) => [st.fromName, st.toName])).toEqual([['a.ts', 'b.ts'], ['b.ts', 'c.ts'], ['c.ts', 'x.ts']]);
+    expect(p.ids).toEqual(expect.arrayContaining([from, to]));
+  });
+
+  it('says there is no path when nothing leads there, and explains a bad pair', async () => {
+    const s = await loadCode(service());
+    const a = await idOf(s, 'a.ts');
+    const x = await idOf(s, 'x.ts');
+    expect(await s.path(x, a)).toEqual({ found: false });
+    await expect(s.path(a, a)).rejects.toThrow(/two different/);
+    await expect(s.path(a, 'nope')).rejects.toThrow(/not in the graph/);
+  });
+});

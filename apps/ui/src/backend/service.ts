@@ -1,6 +1,10 @@
 import {
   analyze,
+  AnalysisError,
+  communities,
   searchGraph,
+  shortestPath,
+  unusedCandidates,
   type Graph,
   type LlmClient,
   type LlmPlan,
@@ -12,7 +16,21 @@ import { exportZip } from '../lib/export.js';
 import type { InputFile, SkippedInput } from '../lib/input.js';
 import { documentsOf, estimateOnDevice, planModel, runModel } from '../lib/llm.js';
 import { buildView } from '../lib/view.js';
-import type { Backend, EntityDetail, ExportFile, Handlers, LoadRequest, LoadResult, ModelOffer, ModelOutcome } from './types.js';
+import type {
+  Backend,
+  EntityDetail,
+  ExportFile,
+  GroupsResult,
+  Handlers,
+  LoadRequest,
+  LoadResult,
+  ModelOffer,
+  ModelOutcome,
+  PathResult,
+  PathStepRow,
+  UnusedResult,
+  UnusedRow,
+} from './types.js';
 
 // The engine: holds the current graph and answers the screens. It has no knowledge of workers, so the tests run
 // it directly and the worker is a thin message adapter around it.
@@ -155,6 +173,50 @@ export class Service implements Backend {
 
   async impact(id: string) {
     return analyze.impact(this.graph, id).slice(0, MAX_LIST).map((h) => ({ id: h.id, name: this.nameOf(h.id), kind: h.kind, depth: h.depth }));
+  }
+
+  async groups(): Promise<GroupsResult> {
+    const report = communities(this.graph);
+    const groups = report.communities.slice(0, MAX_LIST).map((c, index) => ({ index, name: c.name, size: c.size, cohesion: c.cohesion, files: c.files }));
+    // A symbol takes the group of the file it sits in, so the whole picture can be coloured, not only the files.
+    const ofFile = new Map<string, number>();
+    for (const g of groups) for (const id of g.files) ofFile.set(this.byId.get(id)?.file_path ?? id, g.index);
+    const assign: Record<string, number> = {};
+    for (const e of this.graph.entities) {
+      const index = e.file_path === undefined ? undefined : ofFile.get(e.file_path);
+      if (index !== undefined) assign[e.id] = index;
+    }
+    return { groups, modularity: report.modularity, assign };
+  }
+
+  async unused(): Promise<UnusedResult> {
+    const report = unusedCandidates(this.graph);
+    const row = (c: (typeof report.symbols)[number]): UnusedRow => {
+      const r: UnusedRow = { id: c.id, name: this.nameOf(c.id), kind: c.kind, file: c.file, reason: c.reason, documented: c.documented };
+      if (c.line !== undefined) r.line = c.line;
+      return r;
+    };
+    return { symbols: report.symbols.slice(0, MAX_LIST).map(row), files: report.files.slice(0, MAX_LIST).map(row) };
+  }
+
+  async path(from: string, to: string): Promise<PathResult> {
+    for (const id of [from, to]) if (!this.byId.has(id)) throw new Error('That item is not in the graph.');
+    let found;
+    try {
+      found = shortestPath(this.graph, from, to);
+    } catch (e) {
+      if (e instanceof AnalysisError) throw new Error(e.message.startsWith('from and to') ? 'Pick two different files.' : e.message);
+      throw e;
+    }
+    if (found === null) return { found: false };
+    const ids = [found.steps[0]!.from, ...found.steps.map((s) => s.to)];
+    const steps = found.steps.map((s) => {
+      const r: PathStepRow = { from: s.from, fromName: this.nameOf(s.from), to: s.to, toName: this.nameOf(s.to), type: s.type };
+      if (s.line !== undefined) r.line = s.line;
+      if (s.evidence !== undefined) r.evidence = s.evidence;
+      return r;
+    });
+    return { found: true, steps, ids, confidence: found.confidence };
   }
 
   async exportZip(format: string): Promise<ExportFile> {

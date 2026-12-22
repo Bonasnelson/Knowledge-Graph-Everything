@@ -158,7 +158,7 @@ export function connect(port: PortLike, host?: HostApi): Backend {
   };
 
   const backend = {} as Record<string, unknown>;
-  for (const op of ['load', 'modelOffer', 'runModel', 'search', 'detail', 'hubs', 'cycles', 'impact', 'exportZip'] as Op[]) {
+  for (const op of ['load', 'modelOffer', 'runModel', 'search', 'detail', 'hubs', 'cycles', 'impact', 'groups', 'unused', 'path', 'exportZip'] as Op[]) {
     backend[op] = (...args: unknown[]) => call(op, args);
   }
   return backend as unknown as Backend;
