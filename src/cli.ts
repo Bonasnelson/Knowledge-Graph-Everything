@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { realpathSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { pathToFileURL } from 'node:url';
 import { Command, CommanderError, Option } from 'commander';
 import { AnalysisError, cycles, hubs, impact, type CycleScope } from './analysis.js';
@@ -43,6 +44,10 @@ export interface Io {
   llmClient?: (options: { apiKey: string; model?: string }) => Promise<LlmClient>;
   /** Ends a long-running command such as `kg watch`. Default: never. */
   signal?: AbortSignal;
+  /** The real program's way to hand Ctrl+C to a command that stops itself (`kg watch`). Tests pass `signal` instead. */
+  claimInterrupt?: () => AbortSignal;
+  /** Serve MCP over this transport instead of standard input and output. For tests. */
+  mcpTransport?: Transport;
 }
 
 /** The most piped text `kg build --text` reads. */
@@ -467,7 +472,7 @@ export async function runCli(argv: string[], io: Io): Promise<number> {
     .option('--documents', 'also read .txt, .pdf and .docx files, and find terms in them and in markdown')
     .action(async (rootArg: string | undefined, o: { db?: string; debounce: string; allowBroadRoot?: boolean; documents?: boolean }) => {
       const root = resolve(io.cwd, rootArg ?? '.');
-      if (!/^\d+$/.test(o.debounce) || Number(o.debounce) < 10 || Number(o.debounce) > 60000) throw new CliError('--debounce must be a whole number of milliseconds from 10 to 60000.');
+      const debounceMs = parseDebounce(o.debounce);
       if (!(await stat(root).then((s) => s.isDirectory(), () => false))) throw new CliError(`The project folder does not exist or is not a folder: ${safePrint(root)}`);
       const dbPath = o.db ? resolve(io.cwd, o.db) : undefined;
       const user = await loadConfigFile(root);
@@ -487,22 +492,45 @@ export async function runCli(argv: string[], io: Io): Promise<number> {
         root,
         update,
         onError: (e) => io.err(`Update failed: ${describe(e)}\n`),
-        debounceMs: Number(o.debounce),
+        debounceMs,
         ignore: ignoreGraphFiles(root, dbPath ?? join(root, '.kg', 'graph.db')),
-        signal: io.signal,
+        signal: io.claimInterrupt ? io.claimInterrupt() : io.signal,
       });
     });
 
   program
     .command('mcp [root]')
-    .description('Serve the stored graph to an AI agent over MCP on stdin and stdout. Read-only; run "kg build" first.')
+    .description('Serve the stored graph to an AI agent over MCP on stdin and stdout. Read-only; run "kg build" first. With --watch it also keeps the graph current.')
     .addOption(dbOption())
-    .action(async (rootArg: string | undefined, o: { db?: string }) => {
+    .option('--watch', 'update the graph whenever files change, so answers follow your edits (progress and errors go to stderr)')
+    .option('--debounce <ms>', 'with --watch: wait this long after the last change before updating', '300')
+    .option('--allow-broad-root', 'with --watch: allow a drive root or home folder as the project root')
+    .option('--documents', 'with --watch: also read .txt, .pdf and .docx files, as "kg build --documents" does')
+    .action(async (rootArg: string | undefined, o: { db?: string; watch?: boolean; debounce: string; allowBroadRoot?: boolean; documents?: boolean }) => {
       const root = resolve(io.cwd, rootArg ?? '.');
+      const debounceMs = o.watch ? parseDebounce(o.debounce) : 300;
       const db = dbFor({ root: rootArg ?? '.', db: o.db });
       if (!(await stat(db).then((s) => s.isFile(), () => false))) throw new CliError(`No graph found at ${safePrint(db)}. Run "kg build" first.`);
       const { serveMcp } = await import('./mcp.js');
-      await serveMcp({ root, db, ...(io.embedder ? { embedder: io.embedder } : {}) });
+      const session = await serveMcp({ root, db, ...(io.embedder ? { embedder: io.embedder } : {}) }, io.mcpTransport);
+      if (!o.watch) return;
+      // Standard output belongs to the protocol, so everything the watcher has to say goes to the error stream.
+      const stop = new AbortController();
+      void session.closed.then(() => stop.abort());
+      const interrupt = io.claimInterrupt ? io.claimInterrupt() : io.signal;
+      interrupt?.addEventListener('abort', () => {
+        stop.abort();
+        void session.close();
+      });
+      const user = await loadConfigFile(root);
+      await watchProject({
+        root,
+        update: async () => void (await updateGraph({ root, dbPath: o.db ? resolve(io.cwd, o.db) : undefined, user, allowBroadRoot: o.allowBroadRoot, documents: o.documents })),
+        onError: (e) => io.err(`Update failed: ${describe(e)}\n`),
+        debounceMs,
+        ignore: ignoreGraphFiles(root, db),
+        signal: stop.signal,
+      });
     });
 
   try {
@@ -547,12 +575,33 @@ function describe(err: unknown): string {
   return safePrint(redact(err instanceof Error ? err.message : String(err)));
 }
 
+function parseDebounce(text: string): number {
+  if (!/^\d+$/.test(text) || Number(text) < 10 || Number(text) > 60000) throw new CliError('--debounce must be a whole number of milliseconds from 10 to 60000.');
+  return Number(text);
+}
+
+/**
+ * Ctrl+C and termination. A command that can stop itself cleanly (kg watch) claims the interrupt and gets a signal;
+ * for every other command the first interrupt ends the process, as it would without any handler.
+ * A second interrupt reaches the default behaviour, so a command that is slow to stop can still be killed.
+ */
+export function interruptHandling(proc: { once(signal: string, listener: () => void): unknown }, exit: (code: number) => void): { claim(): AbortSignal } {
+  const stop = new AbortController();
+  let claimed = false;
+  for (const sig of ['SIGINT', 'SIGTERM']) proc.once(sig, () => (claimed ? stop.abort() : exit(130)));
+  return {
+    claim: () => {
+      claimed = true;
+      return stop.signal;
+    },
+  };
+}
+
 // Run only when started as the program, not when imported by tests or the library.
 const entry = process.argv[1];
 if (entry && import.meta.url === pathToFileURL(realpathSync(entry)).href) {
-  const stop = new AbortController();
-  for (const sig of ['SIGINT', 'SIGTERM'] as const) process.once(sig, () => stop.abort());
-  runCli(process.argv.slice(2), { signal: stop.signal, out: (s) => void process.stdout.write(s), err: (s) => void process.stderr.write(s), cwd: process.cwd(), stdin: () => {
+  const interrupt = interruptHandling(process, (code) => process.exit(code));
+  runCli(process.argv.slice(2), { claimInterrupt: interrupt.claim, out: (s) => void process.stdout.write(s), err: (s) => void process.stderr.write(s), cwd: process.cwd(), stdin: () => {
       if (process.stdin.isTTY) throw new CliError('No text on standard input. Pipe some in, for example: cat notes.txt | kg build --text');
       return process.stdin;
     },

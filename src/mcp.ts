@@ -2,6 +2,7 @@ import { stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { z } from 'zod';
 import { AnalysisError, cycles, hubs, impact } from './analysis.js';
 import { affectedByChange, shortestPath, unusedCandidates } from './change.js';
@@ -342,8 +343,28 @@ export function createMcpServer(opts: McpOptions): McpServer {
   return server;
 }
 
-/** Serve over stdio until the client disconnects. Stdout carries the protocol, so nothing else may write to it. */
-export async function serveMcp(opts: McpOptions): Promise<void> {
+/** A running server: `closed` settles when the client has gone, `close` ends the session from this side. */
+export interface McpSession {
+  closed: Promise<void>;
+  close(): Promise<void>;
+}
+
+/**
+ * Serve over stdio (or the given transport). Stdout carries the protocol, so nothing else may write to it.
+ * The SDK's stdio transport ignores the end of standard input, so it is watched here: when the client closes the pipe
+ * the session closes, which lets a process that also holds a file watcher end.
+ */
+export async function serveMcp(opts: McpOptions, transport?: Transport): Promise<McpSession> {
   const server = createMcpServer(opts);
-  await server.connect(new StdioServerTransport());
+  let closed!: () => void;
+  const done = new Promise<void>((r) => (closed = r));
+  server.server.onclose = closed;
+  const t = transport ?? new StdioServerTransport();
+  if (!transport) {
+    const end = () => void server.close();
+    process.stdin.once('end', end);
+    process.stdin.once('close', end);
+  }
+  await server.connect(t);
+  return { closed: done, close: () => server.close() };
 }

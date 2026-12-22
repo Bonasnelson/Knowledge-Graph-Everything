@@ -137,7 +137,7 @@ A validation step runs before storage and rejects structurally impossible edges 
 | `kg export <format>` | Write the graph in another format into a folder. |
 | `kg search <query>` | Find entities by words in their name, path or description. |
 | `kg embed` | Optional: make a vector per entity for `kg search --semantic`. |
-| `kg mcp [root]` | Serve the graph read-only to an AI agent over MCP. |
+| `kg mcp [root]` | Serve the graph read-only to an AI agent over MCP. `--watch` also updates the graph whenever files change (messages go to stderr; `--debounce`, `--documents`, `--allow-broad-root`). |
 
 Common options: `--root <dir>` (project folder, default `.`), `--db <file>` (database, default `<root>/.kg/graph.db`), `--json`. `kg build` and `kg update` also take `--allow-broad-root`, `--documents`, `--text`, and (build only) `--llm`.
 
@@ -214,7 +214,7 @@ An MCP client entry looks like this:
 { "command": "node", "args": ["/path/to/dist/cli.js", "mcp", "/path/to/project"] }
 ```
 
-The server is read-only: it never builds or writes. It offers twelve tools: `search`, `get_entity`, `neighbors`, `impact`, `cycles`, `hubs`, `layers`, `communities`, `report`, `path` (why one thing depends on another), `changed` (what editing some files reaches, and which tests) and `unused` (candidates to look at, not to delete). Names and paths in results are marked as data, not instructions, so a hostile file name cannot steer the agent. Run `kg build` first, and leave `kg watch` running in another terminal so the answers follow your edits.
+The server is read-only: it never builds or writes. It offers twelve tools: `search`, `get_entity`, `neighbors`, `impact`, `cycles`, `hubs`, `layers`, `communities`, `report`, `path` (why one thing depends on another), `changed` (what editing some files reaches, and which tests) and `unused` (candidates to look at, not to delete). Names and paths in results are marked as data, not instructions, so a hostile file name cannot steer the agent. Run `kg build` first, and start the server with `kg mcp --watch` (or leave `kg watch` running in another terminal) so the answers follow your edits.
 
 ## Search
 
