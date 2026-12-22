@@ -40,6 +40,15 @@ node dist/cli.js search "read user input" --semantic --root /path/to/project
 
 Exit codes: `0` success, `1` error, `2` findings (cycles or layer violations). Every command takes `--json`.
 
+### Documents and text
+
+```sh
+node dist/cli.js build /path/to/notes --documents              # also read .txt, .pdf and .docx, and find terms in them and in markdown
+cat article.txt | node dist/cli.js build /path/to/notes --text # also read up to 5 MB from standard input as pasted-text.txt
+```
+
+Off by default, so a plain `kg build` gives the same graph as before. A document is a `file` entity with its headings as sections. Terms (capitalised names such as "Ada Lovelace", and words repeated three times or more) become `term` entities shared by every document, with `mentions` edges from the file or section and `relates-to` edges between terms that share at least two paragraphs. This is a local heuristic for English text: it needs no model or network, and it will miss and mislabel things. PDF reading needs the optional `pdfjs-dist` package and Node 22.13 or newer. A scanned PDF has no text and is kept as a file with a note (no OCR); a corrupt, encrypted or oversized file is skipped with its reason.
+
 ## Status
 
 Phases 1 to 3 are built and tested. Python was checked against a real repository (click), and the MCP server over stdio with the SDK's own client; no other MCP client has been tried. Not yet checked against real Neo4j, Obsidian, Gephi or TinkerPop. Design notes are kept outside the repository.
