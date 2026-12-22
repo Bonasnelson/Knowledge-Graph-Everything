@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { Command, CommanderError, Option } from 'commander';
 import { AnalysisError, cycles, hubs, impact, type CycleScope } from './analysis.js';
 import { affectedByChange, diffGraphs, formatDiffMarkdown, shortestPath, unusedCandidates, type GraphDiff, type UnusedCandidate } from './change.js';
+import { communities, suggestLayers } from './communities.js';
 import { changedSince, GitError } from './git.js';
 import { pastedTextFile } from './core/documents/index.js';
 import { LlmError, type LlmClient } from './core/llm/client.js';
@@ -288,6 +289,39 @@ export async function runCli(argv: string[], io: Io): Promise<number> {
         const out = [...part('Exported symbols nothing depends on', report.symbols), ...part('Files nothing imports', report.files)];
         if (out.length === 0) return 'Nothing looks unused.';
         return [...out, 'These have no dependency edge in the graph. A dynamic import, a public API, a framework that finds files by name or a script run by hand leaves no edge, so check before deleting.'].join('\n');
+      };
+      emit(report, text, !!o.json);
+    });
+
+  analyze
+    .command('communities')
+    .description('Groups of files that depend on each other more than on the rest, named by folder. Compare them with the folders, or print a layers block with --suggest-layers.')
+    .addOption(rootOption()).addOption(dbOption()).addOption(jsonOption())
+    .option('--runtime-only', 'ignore type-only dependencies')
+    .option('--include-tests', 'count test files too')
+    .option('--suggest-layers', 'print a "layers" block for kg.config.json that matches the groups')
+    .addOption(new Option('--limit <n>', 'most files listed per group').argParser(positiveInt('--limit')).default(10))
+    .action(async (o: { root: string; db?: string; json?: boolean; runtimeOnly?: boolean; includeTests?: boolean; suggestLayers?: boolean; limit: number }) => {
+      const found = await withGraph(o, async (g) => {
+        const report = communities(g, { includeTypes: !o.runtimeOnly, includeTests: o.includeTests });
+        return { report, layers: o.suggestLayers ? suggestLayers(g, report) : undefined };
+      });
+      if (found.layers !== undefined) return line(JSON.stringify({ layers: found.layers }, null, 2));
+      const { report } = found;
+      const plural = (k: number, word: string) => `${k} ${word}${k === 1 ? '' : 's'}`;
+      const name = (id: string) => safePrint(id.replace(/^file:/, ''));
+      const text = () => {
+        const files = report.communities.reduce((total, c) => total + c.size, 0);
+        const head = `${plural(report.communities.length, 'group')}, ${plural(files, 'file')} (modularity ${Number(report.modularity.toFixed(2))}); ${plural(report.unassigned.length, 'file')} in no group.`;
+        const groups = report.communities.flatMap((c) => [
+          '',
+          safePrint(`${c.name}  ${plural(c.size, 'file')}, cohesion ${c.cohesion}`),
+          ...c.files.slice(0, o.limit).map((id) => `  ${name(id)}`),
+          ...(c.files.length > o.limit ? [`  ...and ${c.files.length - o.limit} more`] : []),
+        ]);
+        const rest = report.unassigned.length - o.limit;
+        const none = report.unassigned.length === 0 ? [] : ['', `No group: ${report.unassigned.slice(0, o.limit).map(name).join(', ')}${rest > 0 ? `, ...and ${rest} more` : ''}`];
+        return [...[head], ...groups, ...none].join('\n');
       };
       emit(report, text, !!o.json);
     });

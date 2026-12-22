@@ -80,6 +80,7 @@ describe('mcp server', () => {
     const { tools } = await main.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
       'changed',
+      'communities',
       'cycles',
       'get_entity',
       'hubs',
@@ -258,6 +259,22 @@ describe('mcp questions about a change', () => {
     expect(r.data.symbols.items.map((x: { id: string }) => x.id)).not.toContain('variable:src/core.ts#core');
   });
 
+  it('communities: groups files that depend on each other, and counts type-only ties unless told not to', async () => {
+    const r = await call(c, 'communities', {});
+    expect(r.error).toBe(false);
+    expect(r.data.communities.map((g: { name: string; size: number; files: string[] }) => [g.name, g.size, g.files])).toEqual([
+      ['src', 3, ['file:src/core.ts', 'file:src/mid.ts', 'file:src/top.ts']],
+      ['src 2', 2, ['file:src/shape.ts', 'file:src/user.ts']],
+    ]);
+    expect(r.data.unassigned.items).toEqual(['file:src/orphan.ts']);
+    const runtime = await call(c, 'communities', { include_types: false });
+    expect(runtime.data.communities.map((g: { size: number }) => g.size)).toEqual([3]);
+    expect(runtime.data.unassigned.items).toEqual(['file:src/orphan.ts', 'file:src/shape.ts', 'file:src/user.ts']);
+    const withTests = await call(c, 'communities', { include_tests: true });
+    expect(withTests.data.communities.flatMap((g: { files: string[] }) => g.files)).toContain('file:test/top.test.ts');
+    expect(r.data.communities.flatMap((g: { files: string[] }) => g.files)).not.toContain('file:test/top.test.ts');
+  });
+
   it('rejects bad arguments for the new tools', async () => {
     for (const [name, args] of [
       ['path', { from: '', to: 'file:src/a.ts' }],
@@ -268,6 +285,7 @@ describe('mcp questions about a change', () => {
       ['changed', { files: Array.from({ length: 201 }, (_, i) => `f${i}.ts`) }],
       ['changed', {}],
       ['unused', { include_types: 'yes' }],
+      ['communities', { include_tests: 'yes' }],
     ] as const) {
       const r = await call(c, name, args);
       expect(r.error, `${name} ${JSON.stringify(args)}`).toBe(true);

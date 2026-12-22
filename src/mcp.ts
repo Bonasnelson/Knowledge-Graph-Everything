@@ -5,6 +5,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import { AnalysisError, cycles, hubs, impact } from './analysis.js';
 import { affectedByChange, shortestPath, unusedCandidates } from './change.js';
+import { communities } from './communities.js';
 import type { Graph } from './contracts.js';
 import { loadConfigFile } from './config-file.js';
 import { checkLayers, parseLayers } from './layers.js';
@@ -251,6 +252,33 @@ export function createMcpServer(opts: McpOptions): McpServer {
         withGraph((g) => {
           const report = unusedCandidates(g, { includeTypes: include_types });
           return { symbols: capped(report.symbols, CAP.items), files: capped(report.files, CAP.items) };
+        }),
+      ),
+  );
+
+  server.registerTool(
+    'communities',
+    {
+      description:
+        'Groups of files that depend on each other more than on the rest, each named by its most common folder, with how self-contained it is (cohesion). Shows where the real structure differs from the folders.',
+      inputSchema: {
+        include_types: z.boolean().default(true).describe('Count type-only dependencies'),
+        include_tests: z.boolean().default(false).describe('Count test files too'),
+      },
+      annotations: readOnly,
+    },
+    ({ include_types, include_tests }) =>
+      reply(() =>
+        withGraph((g) => {
+          const report = communities(g, { includeTypes: include_types, includeTests: include_tests });
+          const groups = capped(report.communities, CAP.cycles);
+          return {
+            communities: groups.items.map((c) => ({ ...c, ...(c.files.length > CAP.items ? { files: c.files.slice(0, CAP.items), truncated: true } : {}) })),
+            totalCommunities: groups.total,
+            truncated: groups.truncated,
+            unassigned: capped(report.unassigned, CAP.items),
+            modularity: report.modularity,
+          };
         }),
       ),
   );
