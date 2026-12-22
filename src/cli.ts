@@ -6,6 +6,8 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Command, CommanderError, Option } from 'commander';
 import { AnalysisError, cycles, hubs, impact, type CycleScope } from './analysis.js';
+import { affectedByChange, shortestPath } from './change.js';
+import { changedSince, GitError } from './git.js';
 import { pastedTextFile } from './core/documents/index.js';
 import { LlmError, type LlmClient } from './core/llm/client.js';
 import { createAnthropicClient, DEFAULT_MODEL } from './llm/anthropic.js';
@@ -152,6 +154,51 @@ export async function runCli(argv: string[], io: Io): Promise<number> {
         emit(report, () => formatBuild(mode, report), !!o.json);
       });
   }
+
+  program
+    .command('path <from> <to>')
+    .description('Why one file or symbol depends on another: the shortest chain of dependencies, with the line that creates each.')
+    .addOption(rootOption()).addOption(dbOption()).addOption(jsonOption())
+    .option('--include-types', 'also follow type-only dependencies')
+    .action(async (from: string, to: string, o: { root: string; db?: string; json?: boolean; includeTypes?: boolean }) => {
+      const found = await withGraph(o, async (g, store) => {
+        const aliases = await store.aliases();
+        return shortestPath(g, resolveId(g, aliases, from), resolveId(g, aliases, to), { includeTypes: o.includeTypes, aliases });
+      });
+      const text = () => {
+        if (found === null) return `No dependency path from ${safePrint(from)} to ${safePrint(to)}.`;
+        const rows = found.steps.map((s) => {
+          const where = s.sourceFile === undefined ? '' : `, ${s.sourceFile}${s.line === undefined ? '' : `:${s.line}`}`;
+          const quoted = s.evidence === undefined ? '' : `  ${s.evidence}`;
+          return safePrint(`${s.from} -> ${s.to}  (${s.type}${where}, confidence ${s.confidence})${quoted}`);
+        });
+        return [...rows, `${found.steps.length} step${found.steps.length === 1 ? '' : 's'}, lowest confidence ${found.confidence}`].join('\n');
+      };
+      emit(found, text, !!o.json);
+    });
+
+  program
+    .command('changed [files...]')
+    .description('What a change reaches: the files that depend on the changed files, and the tests among them. Give files, or --since <git-ref>.')
+    .addOption(rootOption()).addOption(dbOption()).addOption(jsonOption())
+    .option('--since <ref>', 'use the files that differ from this git ref, such as origin/main (includes uncommitted and new files)')
+    .option('--runtime-only', 'ignore type-only dependencies')
+    .action(async (files: string[], o: { root: string; db?: string; json?: boolean; since?: string; runtimeOnly?: boolean }) => {
+      if (files.length === 0 && o.since === undefined) throw new CliError('Say what changed: list files, or use --since <git-ref>.');
+      const paths = [...files, ...(o.since === undefined ? [] : await changedSince(resolve(io.cwd, o.root), o.since))];
+      const report = await withGraph(o, async (g) => affectedByChange(g, paths, { includeTypes: !o.runtimeOnly }));
+      const text = () => {
+        const list = (title: string, rows: string[]) => (rows.length === 0 ? [] : [`${title} (${rows.length})`, ...rows.map((r) => `  ${safePrint(r)}`)]);
+        const out = [
+          `${report.changed.length} changed file${report.changed.length === 1 ? '' : 's'} in the graph.`,
+          ...list('Depend on them', report.affected.map((a) => `${a.depth}  ${a.id}${a.confidence < 1 ? `  (confidence ${a.confidence})` : ''}`)),
+          ...list('Tests to run', report.tests.map((t) => `${t.id}  (${t.reason})`)),
+          ...list('Not in the graph', report.unknown),
+        ];
+        return out.join('\n');
+      };
+      emit(report, text, !!o.json);
+    });
 
   const analyze = program.command('analyze').description('Questions about the stored graph.');
 
@@ -315,7 +362,7 @@ function describe(err: unknown): string {
     const shown = err.problems.slice(0, 10).map((p) => `\n  ${safePrint(p.code)}: ${safePrint(p.message)}`);
     return safePrint(err.message) + shown.join('');
   }
-  if (err instanceof CliError || err instanceof BuildError || err instanceof ExportError || err instanceof AnalysisError || err instanceof SearchError || err instanceof EmbedError || err instanceof StoreError) {
+  if (err instanceof CliError || err instanceof BuildError || err instanceof ExportError || err instanceof AnalysisError || err instanceof GitError || err instanceof SearchError || err instanceof EmbedError || err instanceof StoreError) {
     return safePrint(err.message);
   }
   // Anything else is unexpected; keep the message (paths may hold secrets, so redact) but never a stack trace.
