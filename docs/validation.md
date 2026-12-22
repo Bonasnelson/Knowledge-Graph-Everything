@@ -28,11 +28,14 @@ Checked against the source by a separate script:
 
 This checks file-level imports and type-only separation. It does not check `calls` edges (confidence 0.6, heuristic) or Markdown references on a real repository.
 
+## CI
+
+GitHub Actions run 50966098197 on commit `8088239`: all five jobs passed. `test` on ubuntu and windows with Node 20 and 22 (typecheck, `npm test`, `npm run test:sqljs`, build, then `kg build .`, `kg analyze cycles` and `kg report` on this repository). `offline` on ubuntu ran `build`, `update`, `export json` and `export obsidian` under `unshare -n` (no network interface) and succeeded, so those commands need no network.
+
 ## Not verified
 
 - Neo4j has not been installed here: the Cypher and CSV exports were never imported into a database. Tests parse the output with their own tokenizer and CSV reader.
 - The Obsidian vault was never opened in Obsidian. Tests re-parse frontmatter and check every wikilink points to a note that exists.
-- Running with the network disabled: the CI `offline` job is written but has not run yet. A static search found no network APIs in `src/` or in AgentDB's `db-fallback` module.
 - The `kg` command through `npm link` or `npx`; only `node dist/cli.js` was run.
 - Behaviour on repositories over about 1,000 files, and on macOS.
 - The native `better-sqlite3` was used on this Windows machine; the sql.js fallback is covered by tests only.

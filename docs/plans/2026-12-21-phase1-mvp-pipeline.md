@@ -73,7 +73,7 @@ Rules for every task: tests build secrets and hostile names at run time in a tem
   Files: README.md, docs/usage.md, docs/validation.md, .github/workflows/ci.yml
   Test: none: docs; the run is recorded in docs/validation.md
   Verify: `npm run build && npm test && node dist/cli.js build .` -> counts printed
-  Done: 2026-12-21. README, docs/usage.md, SECURITY.md, docs/validation.md and .github/workflows/ci.yml written (Windows and Linux, Node 20 and 22, plus a Linux job with the network namespace removed). Real-repo run: sindresorhus/ky at 1feef4d, 588 entities and 1,127 relationships, all 340 import edges checked against the source with 0 problems, recall 185 of 185 real file pairs. NOT verified: the CI workflow has not run (it needs GitHub); Neo4j and Obsidian imports; `npm link`/`npx`.
+  Done: 2026-12-21. README, docs/usage.md, SECURITY.md, docs/validation.md and .github/workflows/ci.yml written (Windows and Linux, Node 20 and 22, plus a Linux job with the network namespace removed). Real-repo run: sindresorhus/ky at 1feef4d, 588 entities and 1,127 relationships, all 340 import edges checked against the source with 0 problems, recall 185 of 185 real file pairs. CI run 50966098197 passed all 5 jobs, including the no-network job. NOT verified: Neo4j and Obsidian imports; `npm link`/`npx`.
 
 ## Review focus
 - Empty repo, no TS files -> clean report; task 8.
