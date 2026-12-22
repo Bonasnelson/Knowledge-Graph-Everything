@@ -127,6 +127,9 @@ A validation step runs before storage and rejects structurally impossible edges 
 | `kg analyze neighbors <entity>` | Entities directly connected to a file or symbol. |
 | `kg analyze hubs` | The most connected entities. |
 | `kg analyze unused` | Exported symbols and files that nothing depends on: candidates for removal, not proof. `--include-types` adds interfaces and types. |
+| `kg analyze communities` | Groups of files that depend on each other more than on the rest, named by their main folder, with a cohesion score. `--suggest-layers` prints a `layers` block for `kg.config.json` that passes on the current graph. `--include-tests`, `--runtime-only`, `--limit n`. |
+| `kg analyze hotspots` | Files that change often and that many files depend on, from `git log` (`--commits n`, `--max-files n`, `--top n`). Authors are counted, never named. |
+| `kg analyze cochange` | Pairs of files that changed together in at least `--min-together` commits, and whether one depends on the other. `--hidden` lists only pairs with no dependency. |
 | `kg path <from> <to>` | The shortest dependency chain from one file or symbol to another, with the line behind each step. |
 | `kg changed [files...]` | What depends on changed files, and which test files reach them. `--since <git-ref>` takes the files from `git diff`. |
 | `kg diff <base> [head]` | Compare two graphs: added and removed dependencies, new cycles, new layer violations. `--markdown` for a pull-request comment, `--fail-on cycles,layers` for a CI gate. |
@@ -158,6 +161,10 @@ kg diff base.db --markdown --fail-on cycles,layers
 ```
 
 `kg diff` compares dependencies by what they connect, not by id, so a rebuild does not look like a change. It exits `2` when the change adds a cycle (`--fail-on cycles`) or crosses a layer rule (`--fail-on layers`, which needs `layers` in `kg.config.json`). `--markdown` prints a table and short lists that you can post as a pull-request comment.
+
+**Where is the risk?** `kg analyze hotspots` ranks files by how often they change times how many files depend on them, and `kg analyze cochange` shows files that change together, including pairs with no import between them (a hidden coupling). Both read `git log` on demand and are not stored in the graph. Commits that touch more than 50 graph files (bulk renames, formatting) are left out. The MCP server does not offer them, because it never runs git.
+
+**How is the code grouped?** `kg analyze communities` clusters the file graph (Louvain, deterministic) and `--suggest-layers` turns the groups into rules you can paste into `kg.config.json`.
 
 **What looks unused?** `kg analyze unused` lists exported functions, classes, enums and variables that no other file imports by name, and files nothing imports. Entry points, tests, declaration files and config files are not listed as unused files. Treat the list as candidates: dynamic imports, public APIs and files that a framework finds by name leave no edge.
 
@@ -206,7 +213,7 @@ An MCP client entry looks like this:
 { "command": "node", "args": ["/path/to/dist/cli.js", "mcp", "/path/to/project"] }
 ```
 
-The server is read-only: it never builds or writes. It offers eleven tools: `search`, `get_entity`, `neighbors`, `impact`, `cycles`, `hubs`, `layers`, `report`, `path` (why one thing depends on another), `changed` (what editing some files reaches, and which tests) and `unused` (candidates to look at, not to delete). Names and paths in results are marked as data, not instructions, so a hostile file name cannot steer the agent. Run `kg build` first.
+The server is read-only: it never builds or writes. It offers twelve tools: `search`, `get_entity`, `neighbors`, `impact`, `cycles`, `hubs`, `layers`, `communities`, `report`, `path` (why one thing depends on another), `changed` (what editing some files reaches, and which tests) and `unused` (candidates to look at, not to delete). Names and paths in results are marked as data, not instructions, so a hostile file name cannot steer the agent. Run `kg build` first.
 
 ## Search
 
