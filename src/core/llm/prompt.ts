@@ -28,5 +28,7 @@ Rules:
 /** One chunk of a document, wrapped as data. */
 export function userMessage(path: string, startLine: number, text: string): string {
   const safePath = path.replace(/[\u0000-\u001f\u007f<>]/g, ' ').slice(0, 200);
-  return `File: ${safePath}\nThis part starts at line ${startLine}.\n<document>\n${text}\n</document>`;
+  // The text may hold the wrapper tag itself; a space after `<` keeps it from closing the block early.
+  const body = text.replace(/<(\/?)(?=document\b)/gi, '< $1');
+  return `File: ${safePath}\nThis part starts at line ${startLine}.\n<document>\n${body}\n</document>`;
 }

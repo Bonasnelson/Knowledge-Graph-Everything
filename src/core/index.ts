@@ -12,6 +12,7 @@ export * as analyze from '../analysis.js';
 export { sha256Hex, sha256HexBytes } from './sha256.js';
 export { DOCUMENT_EXTENSIONS, MAX_DOCUMENT_CHARS, PASTED_TEXT_PATH, documentKindOf, pastedTextFile, readDocument, readDocumentFile } from './documents/index.js';
 export type { DocumentKind, ReadDocumentOptions } from './documents/index.js';
+export { isSecretPath } from './secret-paths.js';
 export { DocumentError } from './documents/errors.js';
 export type { PdfJs } from './documents/pdf.js';
 export type { Graph, ExportAdapter, ExportOptions, ExportReport, MemorySink as MemorySinkShape, Problem } from '../contracts.js';

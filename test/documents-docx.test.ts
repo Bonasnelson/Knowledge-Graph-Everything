@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { docxToText } from '../src/core/documents/docx.js';
+import { docxToText, documentXmlToText } from '../src/core/documents/docx.js';
 import { DocumentError } from '../src/core/documents/errors.js';
 import { plainTextToDocument } from '../src/core/documents/text.js';
 import { makeDocx, makeZip } from './support/zip.js';
@@ -102,5 +102,13 @@ describe('plainTextToDocument', () => {
 
   it('gives an empty string for an empty file', () => {
     expect(plainTextToDocument(new Uint8Array(0))).toBe('');
+  });
+
+  it('reads broken markup in linear time (unclosed paragraphs and tags)', () => {
+    const t = Date.now();
+    expect(documentXmlToText('<w:p>'.repeat(100_000))).toBe('');
+    expect(documentXmlToText('<w:p '.repeat(100_000))).toBe('');
+    expect(documentXmlToText('<w:p><w:r><w:t>kept</w:t></w:r></w:p>' + '<w:p>'.repeat(50_000))).toBe('kept\n');
+    expect(Date.now() - t).toBeLessThan(1500);
   });
 });

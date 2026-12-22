@@ -127,7 +127,8 @@ export async function scan(config: KgConfig, opts: ScanOptions = {}): Promise<Sc
   }
 
   // The deny-list is the fixed constant, not config.exclude: config can only add to the excludes.
-  const isDenied = picomatch([...SECRET_DENY_GLOBS], MATCH_OPTS);
+  // Case-insensitive: on Windows and macOS `.ENV` is the same file as `.env`.
+  const isDenied = picomatch([...SECRET_DENY_GLOBS], { ...MATCH_OPTS, nocase: true });
   const isExcluded = picomatch(config.exclude.filter((g) => !SECRET_DENY_GLOBS.includes(g)), MATCH_OPTS);
   const { limits } = config;
 

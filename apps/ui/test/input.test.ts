@@ -154,4 +154,14 @@ describe('stripCommonRoot', () => {
     const [x] = stripCommonRoot([file('demo/a.txt', 'hi'), file('demo/b.txt', 'yo')]);
     expect(new TextDecoder().decode(await x!.read())).toBe('hi');
   });
+
+  it('does not read files that look like secrets and says why', async () => {
+    let read = 0;
+    const secret = (path: string): InputFile => ({ path, size: 10, read: async () => (read++, enc.encode('x=1')) });
+    const r = await readInputs([secret('app/.env'), secret('app/server.pem'), secret('app/secrets/a.txt'), file('app/notes.txt', 'hello')]);
+    expect(read).toBe(0);
+    expect(r.files.map((f) => f.path)).toEqual(['app/notes.txt']);
+    expect(r.skipped.map((s) => s.path).sort()).toEqual(['app/.env', 'app/secrets/a.txt', 'app/server.pem']);
+    expect(r.skipped.every((s) => /secret/.test(s.reason))).toBe(true);
+  });
 });

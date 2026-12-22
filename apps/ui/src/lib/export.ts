@@ -22,7 +22,8 @@ function safeStem(project: string): string {
 export async function exportZip(graph: Graph, format: string, project: string): Promise<ZipResult> {
   if (graph.entities.length === 0) throw new ExportEmptyError('There is nothing to export: the graph has no items.');
   const sink = new MemorySink();
-  await exportGraph(graph, format, sink);
+  // Names come from the documents, so a spreadsheet must not run a cell such as =HYPERLINK(...) in the CSV.
+  await exportGraph(graph, format, sink, { safeCsv: true });
   const entries: Record<string, Uint8Array> = {};
   for (const [path, text] of sink.files) entries[path] = strToU8(text);
   return { name: `${safeStem(project)}-${format}.zip`, bytes: zipSync(entries, { level: 6 }), files: [...sink.files.keys()] };

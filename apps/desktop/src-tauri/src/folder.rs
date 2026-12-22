@@ -16,6 +16,18 @@ pub const MAX_FILES: usize = 5000;
 /// The largest single file the page may read (the page's own limit for documents).
 pub const MAX_READ_BYTES: u64 = 25 * 1024 * 1024;
 
+/// Files that usually hold credentials. The same list as the page's reader (`src/core/secret-paths.ts`); the page
+/// skips them with a reason, and this side refuses to hand them over even if asked.
+pub fn is_secret_path(path: &str) -> bool {
+    let lower = path.to_lowercase();
+    let parts: Vec<&str> = lower.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
+    let Some((name, folders)) = parts.split_last() else { return false };
+    folders.contains(&"secrets")
+        || [".env", ".npmrc", ".netrc"].contains(name)
+        || [".env.", "id_rsa", "id_ed25519", "credentials"].iter().any(|p| name.starts_with(p))
+        || [".pem", ".key", ".p12", ".pfx"].iter().any(|e| name.ends_with(e))
+}
+
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct Listed {
     /// `<folder name>/<path inside>`, with `/` separators, as a browser would give it.
@@ -95,6 +107,9 @@ impl Grant {
         let Some(on_disk) = self.files.get(path) else {
             return Err("That file is not part of the folder you picked.".to_string());
         };
+        if is_secret_path(path) {
+            return Err("That file looks like a secret, so it is not handed over.".to_string());
+        }
         let meta = std::fs::symlink_metadata(on_disk).map_err(|_| "The file could not be read.".to_string())?;
         if !meta.is_file() {
             return Err("The file could not be read.".to_string());
@@ -124,6 +139,32 @@ mod tests {
     }
     fn paths(l: &Listing) -> Vec<&str> {
         l.files.iter().map(|f| f.path.as_str()).collect()
+    }
+
+    #[test]
+    fn secret_looking_files_are_listed_but_never_handed_over() {
+        let d = tempdir().unwrap();
+        let root = d.path().join("proj");
+        put(&root, ".env", "TOKEN=1");
+        put(&root, "keys/server.PEM", "k");
+        put(&root, "secrets/a.txt", "s");
+        put(&root, "notes.txt", "n");
+        let (list, grant) = list_folder(&root, 100).unwrap();
+        assert_eq!(list.files.len(), 4);
+        for p in ["proj/.env", "proj/keys/server.PEM", "proj/secrets/a.txt"] {
+            assert!(grant.read(p, 1000).unwrap_err().contains("secret"), "{p}");
+        }
+        assert_eq!(grant.read("proj/notes.txt", 1000).unwrap(), b"n");
+    }
+
+    #[test]
+    fn the_secret_list_matches_the_page() {
+        for p in [".env", "a/.env.local", ".ENV", "a/b.pem", "x.key", "c.p12", "c.pfx", "id_rsa", "a/id_rsa.pub", "id_ed25519", "secrets/a", "a\\Secrets\\b", ".npmrc", ".netrc", "credentials", "aws/credentials.json", "notes/credentials-guide.md"] {
+            assert!(is_secret_path(p), "{p}");
+        }
+        for p in ["", "environment.md", "keys.txt", "secrets.md", "mysecrets/a.txt", "my_id_rsa", "README.md", "a/src.rs"] {
+            assert!(!is_secret_path(p), "{p}");
+        }
     }
 
     #[test]

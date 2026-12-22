@@ -9,9 +9,12 @@ import { DEFAULT_ZIP_LIMITS, listZip, readZipEntry, type ZipLimits } from './zip
 // Old binary Word files, and password-protected .docx files, are OLE compound files rather than zips.
 const OLE = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 
-// Tables and paragraphs in document order. A paragraph is matched whole, so each is parsed on its own.
-const BLOCK = /<w:(tbl|tr|tc)\b[^>]*>|<\/w:(tbl|tr|tc)>|<w:p\b[^>]*\/>|<w:p\b[^>]*>[\s\S]*?<\/w:p>/g;
-const PIECE = /<w:t\b[^>]*>([^<]*)<\/w:t>|<w:tab\b[^>]*\/>|<w:br\b[^>]*\/>|<w:noBreakHyphen\b[^>]*\/>/g;
+// Tables and paragraphs in document order. A paragraph's opening tag is matched here and its end is found with
+// indexOf, so broken markup (a tag that never closes) costs a single scan, not one scan per tag. Attribute text
+// cannot hold `<`, so `[^<>]*` stops at the next tag instead of running to the end of the part.
+const BLOCK = /<w:(tbl|tr|tc)\b[^<>]*>|<\/w:(tbl|tr|tc)>|<w:p\b[^<>]*\/>|<w:p\b[^<>]*>/g;
+const PIECE = /<w:t\b[^<>]*>([^<]*)<\/w:t>|<w:tab\b[^<>]*\/>|<w:br\b[^<>]*\/>|<w:noBreakHyphen\b[^<>]*\/>/g;
+const PARAGRAPH_END = '</w:p>';
 const STYLE = /<w:pStyle\s+w:val="([^"]*)"/;
 const OUTLINE = /<w:outlineLvl\s+w:val="(\d+)"/;
 const ENTITY = /&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);/g;
@@ -51,8 +54,20 @@ export function documentXmlToText(xml: string): string {
   let cell: string[] = [];
   let cells: string[] = [];
 
-  for (const m of xml.matchAll(BLOCK)) {
-    const tag = m[0];
+  // Once no closing tag is left, no later paragraph can close either, so they are all skipped.
+  let closesLeft = true;
+  BLOCK.lastIndex = 0;
+  for (let m = BLOCK.exec(xml); m !== null; m = BLOCK.exec(xml)) {
+    let tag = m[0];
+    if (m[1] === undefined && m[2] === undefined && !tag.endsWith('/>')) {
+      const close = closesLeft ? xml.indexOf(PARAGRAPH_END, BLOCK.lastIndex) : -1;
+      if (close === -1) {
+        closesLeft = false;
+        continue;
+      }
+      tag = xml.slice(m.index, close + PARAGRAPH_END.length);
+      BLOCK.lastIndex = close + PARAGRAPH_END.length;
+    }
     if (m[1] !== undefined) {
       if (m[1] === 'tbl') tableDepth++;
       else if (m[1] === 'tr' && tableDepth === 1) cells = [];

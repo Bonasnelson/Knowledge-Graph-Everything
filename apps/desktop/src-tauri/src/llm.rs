@@ -11,6 +11,8 @@ pub const ALLOWED_PATHS: &[&str] = &["/v1/messages", "/v1/messages/count_tokens"
 const FORWARDED_HEADERS: &[&str] = &["anthropic-version", "anthropic-beta", "content-type", "accept"];
 pub const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_REPLY_BYTES: usize = 32 * 1024 * 1024;
+/// The most output a request may ask for. The page asks for 16,000; the key is not for open-ended spending.
+pub const MAX_OUTPUT_TOKENS: u64 = 32_000;
 
 #[derive(Debug, Deserialize)]
 pub struct LlmRequest {
@@ -34,6 +36,25 @@ pub struct Prepared {
     pub body: String,
 }
 
+/// The body must be a JSON object that names a Claude model (if it names one) and asks for a bounded reply.
+fn check_body(body: &str) -> Result<(), String> {
+    let refused = || "That request is not allowed.".to_string();
+    let value: serde_json::Value = serde_json::from_str(body).map_err(|_| refused())?;
+    let object = value.as_object().ok_or_else(refused)?;
+    if let Some(model) = object.get("model") {
+        let ok = model.as_str().is_some_and(|m| m.starts_with("claude-") && m.len() <= 80 && m.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.' || b == b'_'));
+        if !ok {
+            return Err(refused());
+        }
+    }
+    if let Some(max) = object.get("max_tokens") {
+        if !max.as_u64().is_some_and(|n| n <= MAX_OUTPUT_TOKENS) {
+            return Err(refused());
+        }
+    }
+    Ok(())
+}
+
 /// Check a request and add the key. Pure, so the rules are tested without a network.
 pub fn prepare(req: &LlmRequest, key: &str) -> Result<Prepared, String> {
     if !ALLOWED_PATHS.contains(&req.path.as_str()) {
@@ -42,6 +63,7 @@ pub fn prepare(req: &LlmRequest, key: &str) -> Result<Prepared, String> {
     if req.body.len() > MAX_REQUEST_BYTES {
         return Err("The request is too large.".to_string());
     }
+    check_body(&req.body)?;
     let mut headers: Vec<(String, String)> = Vec::new();
     for (name, value) in &req.headers {
         let lower = name.to_ascii_lowercase();
@@ -135,12 +157,26 @@ mod tests {
     #[test]
     fn an_oversized_body_is_refused() {
         assert!(prepare(&req("/v1/messages", &[], &"x".repeat(MAX_REQUEST_BYTES + 1)), "k").is_err());
-        assert!(prepare(&req("/v1/messages", &[], &"x".repeat(MAX_REQUEST_BYTES)), "k").is_ok());
+        // Exactly the limit, as valid JSON: `{"x":"` and `"}` are 8 bytes.
+        let exact = format!("{{\"x\":\"{}\"}}", "x".repeat(MAX_REQUEST_BYTES - 8));
+        assert_eq!(exact.len(), MAX_REQUEST_BYTES);
+        assert!(prepare(&req("/v1/messages", &[], &exact), "k").is_ok());
+    }
+
+    #[test]
+    fn the_body_must_be_a_bounded_request_for_a_claude_model() {
+        let ok = |b: &str| prepare(&req("/v1/messages", &[], b), "k").is_ok();
+        assert!(ok("{\"model\":\"claude-opus-5-5\",\"max_tokens\":16000,\"messages\":[]}"));
+        assert!(ok("{\"model\":\"claude-opus-5-5\",\"max_tokens\":32000}"));
+        assert!(ok("{}"));
+        for bad in ["", "not json", "[]", "\"x\"", "null", "{\"model\":\"gpt-5\"}", "{\"model\":7}", "{\"model\":\"claude-x y\"}", "{\"model\":\"Claude-x\"}", "{\"max_tokens\":32001}", "{\"max_tokens\":-1}", "{\"max_tokens\":\"9\"}", "{\"max_tokens\":1.5}"] {
+            assert_eq!(prepare(&req("/v1/messages", &[], bad), "k").unwrap_err(), "That request is not allowed.", "{bad}");
+        }
     }
 
     #[test]
     fn the_body_is_passed_through_unchanged() {
-        let body = "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"héllo\"}]}";
+        let body = "{\"model\":\"claude-m\",\"messages\":[{\"role\":\"user\",\"content\":\"héllo\"}]}";
         assert_eq!(prepare(&req("/v1/messages", &[], body), "k").unwrap().body, body);
     }
 }

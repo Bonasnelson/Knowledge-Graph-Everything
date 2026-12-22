@@ -1,4 +1,4 @@
-import { DocumentError, documentKindOf, readDocumentFile, sha256HexBytes, type PdfJs, type ScanFile } from '../../../../src/core/index.js';
+import { DocumentError, documentKindOf, isSecretPath, readDocumentFile, sha256HexBytes, type PdfJs, type ScanFile } from '../../../../src/core/index.js';
 
 // From what the person picked (files, a folder) to the files the pipeline reads. Pure TypeScript: no DOM,
 // so it runs the same in the worker and in the tests. Files are read lazily, so one that is skipped is never loaded.
@@ -125,6 +125,10 @@ export async function readInputs(inputs: readonly InputFile[], options: ReadInpu
     const folders = path.split('/').slice(0, -1);
     if (folders.some((p) => IGNORED_FOLDERS.has(p))) {
       skipped.push({ path, reason: 'ignored folder (dependencies, build output or version control)' });
+      continue;
+    }
+    if (isSecretPath(path)) {
+      skipped.push({ path, reason: 'looks like a secret (key, password or token file), so it was not read' });
       continue;
     }
     const ext = extensionOf(path);

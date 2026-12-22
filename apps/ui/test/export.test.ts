@@ -67,4 +67,13 @@ describe('exportZip', () => {
   it('rejects an unknown format', async () => {
     await expect(exportZip(graph(), 'nope', 'x')).rejects.toThrowError(/Unknown export format/);
   });
+
+  it('guards spreadsheet formulas in the neo4j csv without being asked', async () => {
+    const g = graph();
+    g.entities.push(ent('term:evil', { kind: 'concept', name: '=HYPERLINK("http://x","y")', file_path: 'a.md' }));
+    const r = await exportZip(g, 'neo4j-csv', 'p');
+    const nodes = strFromU8(unzipSync(r.bytes)['nodes.csv']!);
+    expect(nodes).toContain(`"'=HYPERLINK(""http://x"",""y"")"`);
+    expect(nodes).not.toMatch(/(^|,)"?=HYPERLINK/m);
+  });
 });
