@@ -90,6 +90,13 @@ describe('formatDiffMarkdown', () => {
     expect(md.split('\n')).toContain("- `file:src/'x'<img src=x onerror=alert(1)>[a](http://evil).ts`");
   });
 
+  it('puts the source file of a dependency in a code span too, so it cannot mention a user or add a link', () => {
+    // Bug it catches: "(imports, <file>:3)" printed as plain text lets a file called "@octocat [x](http://evil)" ping people from a PR comment.
+    const edge = { from: 'file:a.ts', to: 'file:b.ts', type: 'imports' as const, confidence: 0.9, sourceFile: 'src/@octocat [x](http://evil).ts', line: 3 };
+    const md = formatDiffMarkdown({ ...empty, relationships: { added: [edge], removed: [] } });
+    expect(md).toContain('(imports, `src/@octocat [x](http://evil).ts`:3)');
+  });
+
   it('keeps a name with a line break on one line', () => {
     const d: GraphDiff = { ...empty, entities: { added: [{ id: 'file:a\n## injected heading.ts', kind: 'file' }], removed: [] } };
     expect(formatDiffMarkdown(d)).not.toMatch(/^## injected/m);

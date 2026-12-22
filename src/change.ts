@@ -284,7 +284,7 @@ export function formatDiffMarkdown(diff: GraphDiff, opts: MarkdownOptions = {}):
     if (items.length > limit) lines.push(`- ...and ${items.length - limit} more`);
     lines.push('');
   };
-  const where = (r: { type: string; sourceFile?: string; line?: number }) => `${r.type}${r.sourceFile === undefined ? '' : `, ${safePrint(r.sourceFile)}${r.line === undefined ? '' : `:${r.line}`}`}`;
+  const where = (r: { type: string; sourceFile?: string; line?: number }) => `${r.type}${r.sourceFile === undefined ? '' : `, ${code(r.sourceFile)}${r.line === undefined ? '' : `:${r.line}`}`}`;
   const edge = (r: RelationshipChange) => `${code(r.from)} → ${code(r.to)} (${where(r)})`;
   const cyclePath = (c: Cycle) => c.path.map(code).join(' → ');
   const violation = (v: LayerViolation) => `${code(v.fromLayer)} → ${code(v.toLayer)}: ${code(v.from)} → ${code(v.to)} (${where(v)})`;
