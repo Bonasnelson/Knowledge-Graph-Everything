@@ -9,7 +9,7 @@ export { setGoParser } from '../extract/go.js';
 export { setPythonParser } from '../extract/python.js';
 export { searchGraph, tokenize, SearchError } from '../search.js';
 export * as analyze from '../analysis.js';
-export { sha256Hex } from './sha256.js';
+export { sha256Hex, sha256HexBytes } from './sha256.js';
 export { DOCUMENT_EXTENSIONS, MAX_DOCUMENT_CHARS, PASTED_TEXT_PATH, documentKindOf, pastedTextFile, readDocument, readDocumentFile } from './documents/index.js';
 export type { DocumentKind, ReadDocumentOptions } from './documents/index.js';
 export { DocumentError } from './documents/errors.js';
