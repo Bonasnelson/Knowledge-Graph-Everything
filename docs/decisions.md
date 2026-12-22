@@ -29,3 +29,6 @@ The user asked not to be asked questions and to work to the end. Gates 2 to 5 we
 
 ## 7. Phase 2 goes ahead on the recommendations (2026-12-21)
 The user asked for no questions and pushes after each big change. Choices: diagram formats are file-level views, not full graphs; XML ids are hashed; unrepresentable characters are replaced and counted; test parsers are dev-only dependencies; no Mermaid claim beyond what a parser in the tests accepts. Plan: `docs/plans/2026-12-21-phase2-formats.md`.
+
+## 8. Phase 3 goes ahead on the recommendations (2026-12-21)
+The user asked for no questions and pushes after each big change. Choices: Python is parsed with tree-sitter compiled to WebAssembly (no Python install, works offline); `TYPE_CHECKING` imports are `type-depends-on`, like TypeScript type-only imports; Python gets its own resolver chosen by the importing file's language; the MCP server is stdio and read-only; search is lexical by default, and embeddings are opt-in and refused when agentdb has fallen back to mock vectors. New dependencies: `web-tree-sitter`, `tree-sitter-python`, `@modelcontextprotocol/sdk`, `zod`. Plan: `docs/plans/2026-12-21-phase3-python-mcp-search.md`.

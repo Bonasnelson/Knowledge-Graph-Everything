@@ -20,6 +20,11 @@ fast-glob 3.3.3, yaml 2.9.1, vitest 5.1.2, commander 15.1.0, n3 2.13.12 (Turtle/
 ## 4. Existing tools (not yet researched)
 Graphify and similar code-graph tools exist; their gaps (type-only handling, provenance, multi-format export) are an unchecked assumption. Neo4j itself is not installed here, so a real Neo4j import test is not possible until it is available; until then Cypher and CSV are checked only for syntax and structure, and that is reported as such.
 
+## 5. Python parser spike (2026-12-21)
+- `web-tree-sitter` 0.27.3 and `tree-sitter-python` 0.25.0, both MIT. The grammar package contains `tree-sitter-python.wasm` (458 KB); the runtime's own wasm is 213 KB.
+- Run on Node 22.24 on Windows: `Parser.init()`, `Language.load(<wasm path>)` and `parse` worked. A file with `from __future__`, `import a, b as c`, `from . import x`, `from ..m import (y, z as w)`, an `if TYPE_CHECKING:` block and a class with bases parsed with `hasError` false. A broken file (`def (:`) gave `hasError` true, so syntax errors are detectable.
+- Not run: Node 20 (only 22 is installed here; CI runs both).
+
 ## What this changed
 - Storage: SQLite-on-AgentDB behind an interface (not a native graph DB).
 - Parser: TypeScript 5.9 compiler API.
