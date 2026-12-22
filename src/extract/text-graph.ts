@@ -210,6 +210,7 @@ function displayName(t: Tally): string {
  */
 export function extractDocument(file: ScanFile): Extraction {
   const base = extractMarkdown(file);
+  if (file.notes !== undefined && file.notes.length > 0) base.entities[0]!.metadata.notes = [...file.notes];
   const refs: RawRef[] = file.language === 'markdown' ? [...base.refs] : [];
   const sections = base.entities.filter((e) => e.kind === 'section');
   const fileId = base.entities[0]!.id;

@@ -6,6 +6,7 @@ import { projectNameOf, resolveAndValidate } from './core/pipeline.js';
 import type { FileRecord, Problem, RunRecord } from './contracts.js';
 import type { Entity } from './schema.js';
 import { parseEntityId } from './ids.js';
+import type { PdfJs } from './core/documents/pdf.js';
 import { extractFile } from './extract/index.js';
 import { initPython } from './extract/python-node.js';
 import { safePrint } from './redact.js';
@@ -34,6 +35,10 @@ export interface BuildOptions {
   user?: UserConfig;
   /** Allow a filesystem root or home directory as the scan root. */
   allowBroadRoot?: boolean;
+  /** Read `.txt`, `.pdf` and `.docx` files and mine documents for terms. Default: off. */
+  documents?: boolean;
+  /** The pdf.js runtime for PDFs. Default: the optional `pdfjs-dist` package. Tests only. */
+  pdfjs?: PdfJs | (() => Promise<PdfJs>);
   /** Called with the relative path just before a source file is opened. Lets tests prove what was never read. */
   onOpen?: (path: string) => void;
   /** Called at the end of each phase; throwing from it simulates a crash. Tests only. */
@@ -128,8 +133,9 @@ async function run(opts: BuildOptions, force: boolean): Promise<BuildReport> {
     const store = await openStore(dbPath);
     try {
       const startedAt = new Date().toISOString();
-      const scanned = await scan(config, { allowBroadRoot: opts.allowBroadRoot, onOpen: opts.onOpen });
-      const key = skipKey(config.limits);
+      const scanned = await scan(config, { allowBroadRoot: opts.allowBroadRoot, onOpen: opts.onOpen, documents: opts.documents, pdfjs: opts.pdfjs });
+      // The default key must not change: it would make every existing graph re-extract once.
+      const key = skipKey(opts.documents === true ? { limits: config.limits, documents: true } : config.limits);
 
       return await store.transaction(async () => {
         const reextractAll = force || (await store.getMeta('skip_key')) !== key;
@@ -158,7 +164,7 @@ async function run(opts: BuildOptions, force: boolean): Promise<BuildReport> {
           const wasStored = stored.get(file.path);
           const candidates = wasStored === undefined ? unmatched.get(file.hash) : undefined;
           const from = candidates?.shift();
-          const extraction = extractFile(file);
+          const extraction = extractFile(file, { documents: opts.documents === true });
           const rec: FileRecord = { path: file.path, hash: file.hash, size: file.size, language: file.language };
           if (extraction.error !== undefined) rec.error = extraction.error;
           if (from !== undefined) {

@@ -45,6 +45,8 @@ export function resolveAndValidate(input: ResolveAndValidateInput): { graph: Gra
 export interface BuildFromFilesOptions {
   /** Used when the root package.json gives no name. */
   projectName: string;
+  /** Read documents: terms and mentions from text, PDF and Word files, and from markdown. Default: off. */
+  documents?: boolean;
 }
 
 export interface BuildFromFilesResult {
@@ -61,7 +63,7 @@ export function buildFromFiles(files: readonly ScanFile[], options: BuildFromFil
   const refs: RawRef[] = [];
   const errors: Problem[] = [];
   for (const file of files) {
-    const extraction = extractFile(file);
+    const extraction = extractFile(file, { documents: options.documents === true });
     entities.push(...extraction.entities);
     refs.push(...extraction.refs);
     if (extraction.error !== undefined) {

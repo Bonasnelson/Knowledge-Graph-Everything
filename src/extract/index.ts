@@ -3,19 +3,29 @@ import type { ScanFile } from '../scan.js';
 import { extractJson } from './json.js';
 import { extractMarkdown } from './markdown.js';
 import { extractPython } from './python.js';
+import { extractDocument } from './text-graph.js';
 import { extractTypeScript } from './typescript.js';
 import { extractYaml } from './yaml.js';
 
+export interface ExtractOptions {
+  /** Also read markdown as a document (terms and mentions). Off: markdown is extracted as before. */
+  documents?: boolean;
+}
+
 /** Pick the extractor for a scanned file by language. */
-export function extractFile(file: ScanFile): Extraction {
+export function extractFile(file: ScanFile, options: ExtractOptions = {}): Extraction {
   switch (file.language) {
+    case 'text':
+    case 'pdf':
+    case 'docx':
+      return extractDocument(file);
     case 'typescript':
     case 'javascript':
       return extractTypeScript(file);
     case 'python':
       return extractPython(file);
     case 'markdown':
-      return extractMarkdown(file);
+      return options.documents === true ? extractDocument(file) : extractMarkdown(file);
     case 'json':
       return extractJson(file);
     case 'yaml':
