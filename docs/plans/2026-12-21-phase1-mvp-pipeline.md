@@ -49,10 +49,11 @@ Rules for every task: tests build secrets and hostile names at run time in a tem
   Test: regression: type-only cycle gives zero runtime cycles, real cycle found, contains ignored, impact excludes type-only
   Verify: `npx vitest run test/analysis.test.ts` -> passed
   Done: 17 tests pass (159 total), typecheck exit 0, 2026-12-21. `cycles` (iterative Tarjan, file level, symbol edges lifted onto files, scopes runtime/type/all, dynamic imports off by default), `impact` (reverse walk over runtime edges, type edges opt-in, aliases, min confidence), `hubs` (distinct neighbours). Neighbours stay in the store (`neighbors`, alias-aware), so analysis does not duplicate it.
-- [ ] 10. Exports (a): shared safe-writer (slug, containment, manifest, atomic write) and JSON and JSONL adapters.
+- [x] 10. Exports (a): shared safe-writer (slug, containment, manifest, atomic write) and JSON and JSONL adapters.
   Files: src/export/{writer,json}.ts, tests
   Test: hostile names; path escape refused; non-manifest file untouched; sorted output identical across runs; parsed back equals graph
   Verify: `npx vitest run test/export-json.test.ts test/writer.test.ts` -> passed
+  Done: 33 tests pass (25 writer, 8 json/jsonl; 192 total), typecheck exit 0, 2026-12-21. The writer allows only `[A-Za-z0-9._-]` path segments, refuses links and reserved Windows names, writes via temp file and rename, records sha256 per file in `.kg-export`, never overwrites or deletes a file it did not generate or that was edited since, and `--force` only permits a non-empty folder. The slugger found a real bug while testing: `con.txt-<hash>` is still the CON device on Windows, so reserved prefixes get an `f-` prefix. JSON files carry `schemaVersion` and an untrusted-text notice; JSONL escapes U+2028/2029.
 - [ ] 11. Exports (b): Neo4j Cypher and CSV.
   Files: src/export/neo4j.ts, test/export-neo4j.test.ts
   Test: hostile values round-trip through a statement tokenizer and a CSV parser; only allowlisted labels/types; no DELETE/DROP; loss notes present

@@ -88,12 +88,19 @@ export interface FormatMeta {
   mediaType: string;
 }
 export interface ExportReport {
+  /** Files written or replaced, relative to the output folder. */
   files: string[];
+  /** Files left alone because the user owns or has edited them. */
+  skipped?: { path: string; reason: 'exists' | 'edited' }[];
+  /** Stale generated files that were deleted. */
+  removed?: string[];
   /** What the format could not represent. Never empty-by-omission. */
   losses: string[];
 }
 export interface ExportOptions {
   safeCsv?: boolean;
+  /** Write into a non-empty folder that has no kg manifest. Files that are not ours are still never touched. */
+  force?: boolean;
 }
 
 export interface ExportAdapter {
