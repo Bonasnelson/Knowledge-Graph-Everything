@@ -4,8 +4,10 @@ import { neo4jCsvAdapter, neo4jCypherAdapter } from './neo4j.js';
 import { dotAdapter } from './dot.js';
 import { gexfAdapter } from './gexf.js';
 import { graphmlAdapter } from './graphml.js';
+import { jsonldAdapter } from './jsonld.js';
 import { mermaidAdapter } from './mermaid.js';
 import { obsidianAdapter } from './obsidian.js';
+import { turtleAdapter } from './turtle.js';
 
 /** Every export format by the name used on the command line. Each adapter stands alone; none reads another's output. */
 export const ADAPTERS: Readonly<Record<string, ExportAdapter>> = {
@@ -17,6 +19,8 @@ export const ADAPTERS: Readonly<Record<string, ExportAdapter>> = {
   gexf: gexfAdapter,
   dot: dotAdapter,
   mermaid: mermaidAdapter,
+  turtle: turtleAdapter,
+  jsonld: jsonldAdapter,
   obsidian: obsidianAdapter,
 };
 
