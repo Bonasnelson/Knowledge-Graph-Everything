@@ -67,12 +67,13 @@
     const g = build(view);
     const s = new Sigma(g, container, {
       settings: { stagePadding: 48, renderEdgeLabels: false, labelDensity: 0.6, labelRenderedSizeThreshold: 0, minCameraRatio: 0.05, maxCameraRatio: 20 },
+      // Hubs and the hovered node are always labelled; the rest are labelled where there is room, and more appear as you zoom.
       // Sigma 4 reads the label and halo fields from the display data, so the per-node attributes are passed on here.
       nodeReducer: (node, _data, a, st) => {
         const font = { labelFont: a.labelFont as string, labelSize: a.labelSize as number, labelBackgroundColor: PLATE, labelBackgroundPadding: 2 };
         const faded = { ...font, color: FADED, labelVisibility: 'hidden' as const, backdropVisibility: 'hidden' as const };
         const base = {
-          ...font, labelColor: a.labelColor as string, labelVisibility: a.hub || st.isHovered ? ('visible' as const) : ('hidden' as const), backdropVisibility: 'hidden' as const,
+          ...font, labelColor: a.labelColor as string, labelVisibility: a.hub || st.isHovered ? ('visible' as const) : ('auto' as const), backdropVisibility: 'hidden' as const,
         };
         if (node === look.selected) {
           return { ...base, zIndex: 2, backdropVisibility: 'visible', backdropArea: 'node' as const, labelVisibility: 'visible', labelColor: INK, backdropColor: rgba(LIME, 0.08), backdropPadding: 4, backdropBorderColor: LIME, backdropBorderWidth: 1.5 };
