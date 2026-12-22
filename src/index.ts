@@ -6,6 +6,8 @@ export { exportGraph, ADAPTERS, FORMATS } from './export/index.js';
 export { ExportError } from './export/writer.js';
 export { searchGraph, tokenize, SearchError } from './search.js';
 export type { SearchHit, SearchOptions } from './search.js';
+export { embedGraph, semanticSearch, entityText, EmbedError } from './embed.js';
+export type { Embedder, EmbedResult } from './embed.js';
 export { summarize } from './report.js';
 export { resolveConfig } from './config.js';
 export { loadConfigFile } from './config-file.js';

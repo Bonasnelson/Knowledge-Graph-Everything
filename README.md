@@ -9,7 +9,7 @@ It reads source, docs and config, records what it finds with where it found it (
 - **Incremental.** `kg update` re-reads only files whose content changed and handles moves and deletes. The result equals a full build.
 - **Safe to point at a repo you do not trust.** Secret files are never opened, secret-shaped text is redacted, output folders cannot be escaped, and nothing from the scanned repo reaches your terminal unfiltered. See [SECURITY.md](SECURITY.md).
 
-Phase 1 reads TypeScript, JavaScript, Markdown, JSON and YAML. Other languages are planned, not built.
+It reads TypeScript, JavaScript, Python, Markdown, JSON and YAML. Python imports under `if TYPE_CHECKING:` are type-only relationships, like `import type` in TypeScript. Other languages are planned, not built.
 
 ## Try it
 
@@ -25,10 +25,23 @@ node dist/cli.js analyze impact src/store.ts --root /path/to/project
 node dist/cli.js export obsidian --root /path/to/project --out ./vault
 ```
 
-Commands, formats, config and the library API: [docs/usage.md](docs/usage.md). What has and has not been verified: [docs/validation.md](docs/validation.md).
+### Search and agent access
+
+```sh
+node dist/cli.js search "parse arguments" --root /path/to/project   # words in names, paths, descriptions; no model
+node dist/cli.js mcp /path/to/project                               # read-only MCP server on stdio
+node dist/cli.js embed --root /path/to/project                      # optional: vectors for search by meaning
+node dist/cli.js search "read user input" --semantic --root /path/to/project
+```
+
+`kg mcp` offers eight read-only tools to an AI agent: `search`, `get_entity`, `neighbors`, `impact`, `cycles`, `hubs`, `layers` and `report`. It never builds or writes, and it tells the agent that names and paths in results are data, not instructions. Example client entry: `{ "command": "node", "args": ["/path/to/dist/cli.js", "mcp", "/path/to/project"] }`.
+
+`kg embed` is optional and loads an embedding model: the first run downloads about 90 MB. If the model cannot load, it stops instead of storing a stand-in. Only entity names, paths and descriptions are embedded, never file contents.
+
+Exit codes: `0` success, `1` error, `2` findings (cycles or layer violations). Every command takes `--json`.
 
 ## Status
 
-Phases 1 and 2 are built and tested (289 tests). Not yet checked against real Neo4j, Obsidian, Gephi or TinkerPop; see the validation record. Design documents are in [docs/](docs/).
+Phases 1 to 3 are built and tested. Python was checked against a real repository (click), and the MCP server over stdio with the SDK's own client; no other MCP client has been tried. Not yet checked against real Neo4j, Obsidian, Gephi or TinkerPop. Design notes are kept outside the repository.
 
 MIT licence.
