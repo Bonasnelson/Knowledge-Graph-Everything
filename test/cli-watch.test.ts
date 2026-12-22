@@ -84,11 +84,21 @@ describe('kg watch', () => {
     const db = join(root, 'data', 'my.db');
     const w = startWatch(root, '--debounce', '80', '--db', db);
     await until(() => w.io.out.includes('Updated'));
-    await sleep(400);
-    // Each update rewrites the file, so one that keeps changing means the updates are feeding themselves.
-    const t1 = (await stat(db)).mtimeMs;
-    await sleep(800);
-    expect((await stat(db)).mtimeMs).toBe(t1);
+    // Each update rewrites the file, so a file that never stops changing means the updates feed themselves.
+    // A late change event for the files made just before the watch began may cause one more update, so
+    // the file may change a few times; it must then be still for a while.
+    let last = (await stat(db)).mtimeMs;
+    let since = Date.now();
+    const end = Date.now() + 6000;
+    while (Date.now() - since < 900) {
+      expect(Date.now(), 'the database keeps changing').toBeLessThan(end);
+      await sleep(100);
+      const m = (await stat(db)).mtimeMs;
+      if (m !== last) {
+        last = m;
+        since = Date.now();
+      }
+    }
     await w.stop();
   });
 
