@@ -174,6 +174,7 @@ kg diff base.db --markdown --fail-on cycles,layers
 | `turtle`, `jsonld` | RDF | Semantic-web tooling |
 | `graphson` | TinkerPop JSON | Gremlin-compatible databases |
 | `dot`, `mermaid` | Dependency diagrams | Graphviz, Markdown documentation |
+| `html` | One page with the graph inside: search, pan, zoom, click for what a file depends on. No network, no install; capped at 2,500 nodes | Sharing a graph with someone who has nothing installed |
 
 Exports are written through a temporary file into a folder with a `.kg-export` manifest. Only files recorded there are ever replaced or deleted, and only if you have not edited them. `--safe-csv` prefixes CSV cells that a spreadsheet would read as formulas. Each adapter reports what its format could not represent.
 
@@ -205,7 +206,7 @@ An MCP client entry looks like this:
 { "command": "node", "args": ["/path/to/dist/cli.js", "mcp", "/path/to/project"] }
 ```
 
-The server is read-only: it never builds or writes. It offers eight tools: `search`, `get_entity`, `neighbors`, `impact`, `cycles`, `hubs`, `layers` and `report`. Names and paths in results are marked as data, not instructions, so a hostile file name cannot steer the agent. Run `kg build` first.
+The server is read-only: it never builds or writes. It offers eleven tools: `search`, `get_entity`, `neighbors`, `impact`, `cycles`, `hubs`, `layers`, `report`, `path` (why one thing depends on another), `changed` (what editing some files reaches, and which tests) and `unused` (candidates to look at, not to delete). Names and paths in results are marked as data, not instructions, so a hostile file name cannot steer the agent. Run `kg build` first.
 
 ## Search
 
@@ -243,7 +244,7 @@ A model reads each document in parts of about 60,000 characters and returns type
 
 ## Graph Studio
 
-Graph Studio is the same pipeline with a screen on it. Drop files or a folder, or paste a long text, and you get a graph you can search, explore, analyse and export in any of the twelve formats. Code is read with the same extractors as the CLI; text, Markdown, Word and PDF documents go through the local term extractor, with an optional model step. It comes as a static web page and as a Windows desktop app. Both run the same TypeScript, and in both the files are read on your own computer and are not uploaded.
+Graph Studio is the same pipeline with a screen on it. Drop files or a folder, or paste a long text, and you get a graph you can search, explore, analyse and export in any of the thirteen formats. Code is read with the same extractors as the CLI; text, Markdown, Word and PDF documents go through the local term extractor, with an optional model step. It comes as a static web page and as a Windows desktop app. Both run the same TypeScript, and in both the files are read on your own computer and are not uploaded.
 
 The screenshots below show this repository's own `src` folder.
 
@@ -347,7 +348,7 @@ scan  →  extract  →  resolve  →  validate  →  store  →  export / analy
 
 ## Project status
 
-The scan, extract, resolve, validate and store pipeline is built for TypeScript, JavaScript, Python, Go, Markdown, JSON and YAML, along with incremental update, twelve export formats, cycle, impact, neighbour, hub and layer analysis, search, the MCP server, and the optional document and model extraction. All of it is covered by automated tests that run on Linux and Windows with Node 20 and 22. Graph Studio, in the browser and as a Windows desktop app, builds and exports the same graph: both were run for the screenshots above and produced identical counts for the same folder.
+The scan, extract, resolve, validate and store pipeline is built for TypeScript, JavaScript, Python, Go, Markdown, JSON and YAML, along with incremental update, thirteen export formats, cycle, impact, neighbour, hub and layer analysis, search, the MCP server, and the optional document and model extraction. All of it is covered by automated tests that run on Linux and Windows with Node 20 and 22. Graph Studio, in the browser and as a Windows desktop app, builds and exports the same graph: both were run for the screenshots above and produced identical counts for the same folder.
 
 Verified against real repositories: Python on [click](https://github.com/pallets/click), Go on [cobra](https://github.com/spf13/cobra) and [gin](https://github.com/gin-gonic/gin), and the MCP server over stdio with the MCP SDK's own client.
 
