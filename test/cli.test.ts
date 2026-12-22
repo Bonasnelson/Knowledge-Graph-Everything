@@ -146,7 +146,7 @@ describe('kg export and report', () => {
   });
 
   it('refuses an unknown format and a non-empty foreign folder', async () => {
-    const bad = await kg('export', 'graphml', '--root', 'demo', '--out', 'o');
+    const bad = await kg('export', 'frobnicate', '--root', 'demo', '--out', 'o');
     expect(bad.code).toBe(1);
     expect(bad.err).toContain('Unknown export format');
     await mkdir(join(base, 'mine'));

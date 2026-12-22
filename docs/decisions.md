@@ -26,3 +26,6 @@ TypeScript on Node >= 20.9 (CI also runs 22), ESM, published to npm as CLI plus 
 
 ## 4. Approvals taken as recommended (2026-12-21)
 The user asked not to be asked questions and to work to the end. Gates 2 to 5 were therefore settled by the recommendation, recorded here so they can be reversed: MVP scope as in the PRD, Neo4j and RDF validated by structure only (no Neo4j here), MCP server left to V1.
+
+## 7. Phase 2 goes ahead on the recommendations (2026-12-21)
+The user asked for no questions and pushes after each big change. Choices: diagram formats are file-level views, not full graphs; XML ids are hashed; unrepresentable characters are replaced and counted; test parsers are dev-only dependencies; no Mermaid claim beyond what a parser in the tests accepts. Plan: `docs/plans/2026-12-21-phase2-formats.md`.

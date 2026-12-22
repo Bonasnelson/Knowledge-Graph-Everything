@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto';
 import type { ExportOptions, ExportReport, Graph, Problem } from '../contracts.js';
+import { ENTITY_KINDS, REL_TYPES } from '../schema.js';
 import { ExportError, openWriter } from './writer.js';
 
 export const FEATURES = ['directed', 'weights', 'properties', 'multi-edges', 'provenance'] as const;
@@ -54,4 +56,39 @@ export async function writeFiles(
   for (const [name, content] of files) await writer.write(name, content);
   const summary = await writer.finish();
   return { files: summary.written, skipped: summary.skipped, removed: summary.removed, losses };
+}
+
+/** The checks every format needs: unique ids, known kinds and types, edges that end at entities, finite numbers. */
+export function structuralProblems(graph: Graph): Problem[] {
+  const problems = duplicateIds(graph);
+  const ids = new Set(graph.entities.map((e) => e.id));
+  const bad = (code: string, message: string, path: string) => problems.push({ severity: 'error', code, message, path });
+  for (const e of graph.entities) {
+    if (!(ENTITY_KINDS as readonly string[]).includes(e.kind)) bad('bad-kind', 'unknown entity kind', e.id);
+    for (const n of [e.line_start, e.line_end]) if (n !== undefined && !Number.isInteger(n)) bad('bad-number', 'line is not an integer', e.id);
+  }
+  for (const r of graph.relationships) {
+    if (!(REL_TYPES as readonly string[]).includes(r.relationship_type)) bad('bad-type', 'unknown relationship type', r.id);
+    if (!ids.has(r.source_entity_id) || !ids.has(r.target_entity_id)) bad('dangling-edge', 'relationship endpoint is not an entity', r.id);
+    if (!Number.isFinite(r.weight) || !Number.isFinite(r.confidence)) bad('bad-number', 'weight or confidence is not finite', r.id);
+    if (r.line_number !== undefined && !Number.isInteger(r.line_number)) bad('bad-number', 'line is not an integer', r.id);
+  }
+  return problems;
+}
+
+/**
+ * Short ids that are valid in any grammar whatever the scanned names contain: prefix plus 16 hex digits of the
+ * id's sha256. The real id travels as a data field. A collision (about 2^-64 per pair) stops the export.
+ */
+export function opaqueIds(prefix: string, ids: readonly string[]): Map<string, string> {
+  const map = new Map<string, string>();
+  const owner = new Map<string, string>();
+  for (const id of ids) {
+    const short = prefix + createHash('sha256').update(id).digest('hex').slice(0, 16);
+    const other = owner.get(short);
+    if (other !== undefined && other !== id) throw new ExportError('duplicate', 'two ids share one short id; export stopped');
+    owner.set(short, id);
+    map.set(id, short);
+  }
+  return map;
 }
