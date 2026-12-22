@@ -1,8 +1,8 @@
 import { mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { createDatabase } from 'agentdb/db-fallback';
 import type { EmbeddingRow, EntityFilter, FileRecord, Graph, GraphStore, RawRef, RelationshipFilter, RunRecord } from './contracts.js';
 import { redact } from './redact.js';
+import { openDatabase, type SqlDb, type Stmt } from './sqlite.js';
 import type { Entity, RelType, Relationship, Unresolved } from './schema.js';
 
 /** Bump when a table or JSON shape changes incompatibly. A database with another version is refused, not migrated. */
@@ -11,20 +11,6 @@ export const SCHEMA_VERSION = 1;
 export class StoreError extends Error {}
 
 export type KgStore = GraphStore & { readonly engine: 'better-sqlite3' | 'sql.js' };
-
-// The two engines (native better-sqlite3 or the sql.js fallback) are reached through AgentDB's own wrapper.
-interface Stmt {
-  run(...p: unknown[]): unknown;
-  get(...p: unknown[]): Record<string, unknown> | undefined;
-  all(...p: unknown[]): Record<string, unknown>[];
-}
-interface Db {
-  prepare(sql: string): Stmt;
-  exec(sql: string): unknown;
-  close(): void;
-  save?: () => void;
-  constructor: { name: string };
-}
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -61,26 +47,15 @@ function scrub<T>(value: T, depth = 0): T {
 const json = (v: unknown): string => JSON.stringify(scrub(v));
 const parse = <T>(row: Record<string, unknown> | undefined): T => JSON.parse(String(row?.data)) as T;
 
-/** AgentDB prints which engine it picked to stderr. That is noise for a CLI whose stdout may be JSON. */
-async function quietly<T>(fn: () => Promise<T>): Promise<T> {
-  const original = console.error;
-  console.error = () => undefined;
-  try {
-    return await fn();
-  } finally {
-    console.error = original;
-  }
-}
-
 function placeholders(n: number): string {
   return Array.from({ length: n }, () => '?').join(',');
 }
 
 export async function openStore(path: string): Promise<KgStore> {
   await mkdir(dirname(path), { recursive: true });
-  let db: Db | undefined;
+  let db: SqlDb | undefined;
   try {
-    db = (await quietly(() => createDatabase(path))) as Db;
+    db = await openDatabase(path);
     db.exec(SCHEMA);
   } catch (err) {
     // A file that opens but is not our database must not stay locked (Windows cannot delete an open file).
@@ -91,7 +66,7 @@ export async function openStore(path: string): Promise<KgStore> {
     }
     throw new StoreError(`Cannot open the graph database at ${path}: ${redact(err instanceof Error ? err.message : String(err))}`);
   }
-  const engine = db.constructor.name === 'SqlJsDatabase' ? 'sql.js' : 'better-sqlite3';
+  const engine = db.engine;
 
   const q = (sql: string): Stmt => db.prepare(sql);
   const meta = {

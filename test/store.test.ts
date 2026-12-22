@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtemp, readFile, rm, readdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, readdir, writeFile } from 'node:fs/promises';
+import { gunzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { openStore, SCHEMA_VERSION, type KgStore } from '../src/store.js';
 import type { GraphStore, RawRef } from '../src/contracts.js';
 import type { Entity, Relationship } from '../src/schema.js';
@@ -208,6 +209,31 @@ describe('runs, schema and secrets', () => {
   it('reports which engine is in use', async () => {
     const s = await open();
     expect(['better-sqlite3', 'sql.js']).toContain(s.engine);
-    if (process.env.AGENTDB_FORCE_SQLJS) expect(s.engine).toBe('sql.js');
+    if (process.env.KG_FORCE_SQLJS) expect(s.engine).toBe('sql.js');
+  });
+});
+
+// A database written by the build that used AgentDB's wrapper (better-sqlite3 engine), gzipped, made from raw store calls.
+// The file format is plain SQLite with these tables, so a store switch must not orphan existing `.kg/graph.db` files.
+const LEGACY_DB_GZ = 'H4sIAAAAAAACCu3dS28bxwHA8VktzYcsaazYDOMIhlbrGBJhvWj3ZRZFS7tCYMSWXVku4gQFsSRH0sZ8eXcp2zV8oAsUQQ9FL721H6CfoekhOQRokaJADwGCoEED34o0ORiBg6CHYpdLUktRdgM0QEz8f7DEndnhzM7sw5odzvLaTy7ZnjK2Gk7N8oyz4ojQNPEjwxBCzAkhXhR9UggR2xPWxNPNieXf/mVSfiGOx98T8p7829Qf5NXJP041Jx5N/mrihxPvHP7pRGz8T4fnxpfGf536c+p28jep88lziX8kfpnIxt8TAAA81evH45nsvNay6xV1x67cKTqqWvQsZ1t5jqpant2ouzt2033xwsZaYXPNuLj+47VXjWhC48q6EUm80InPvv7CkMzdRsspq0j640Mz7yTcn3knPns9E8+cmtdq0S2/24xm/cLw7b7bHJKxH5t97fl4ZuWEdruXrap7tmcrt7hlV1U3kNmXbSSZn3c3YsGPKDYtbyd7PR3kXduf900/Kgw8f3DefrJI3n5Etr1yNJGZm9MeZD2rVFWqVlKVil3fdvtLx8I8NwvnL60Z/XhjIcjqbtGuGJtrr24aVzcuXi5s3DBeWbuxaHjqjlfcsdydzrr1K5vG+vVLlxaNWqOiqoORFbtmXFzfXHt5bWNP7K4qew0nmjZ79lg88/KcJoKGcG9VbU8VrZbXCMLF/uYVc/3l9NXn4pnTp7UbQSXDN7nqVkvVy4PBo5HqDqxcqFs1teiqW9nSdCKTTmvt+SBLp1V3/Z/nIm/2Y4wFV93q1W1PExmF65tXLq5f2Fi7vLa+uWhULM8aqGpRJjIzM1o7HZRhVW3LVW74ciRSUhhpLDSqleH7o65u91b0Clg6Es8UZg5qyzDTYi5cmC5NBsdKWwbb06o7ym1Ud1WlvzQV2ap+vLEwdKOG1Pns1JN2bz/HYq6/LNunDycy8/Pag05LRU7NSGAiun/2rjpgE4PTfeBoDa8uA7HhBW3wyN5fxXMT8czl+YOqGNmoYi4SnGyLVCJz4oTWvtY5XcNzufs6Hj1Vw9gDahZcEAa2tne9CVYM3fqV8XjmwokDz7/u5SbXXTrcPpbobPO9zs6xbhcdteV2X5PRXRLGGgvRTdnb+nvOpye182LkbOvnF+SQza4kn1SP7nYUc92lVPvMoUTm1CntwXyvHt067l2O76tPfz98xTrZlacfTU+p5Xfj8cwrp55Uy/4e2xtKtF/SE5lMpltbP183+BWL1C+IMhb6dYocYsOu/679czWkrlWrvt2ytlV44NU8u6aKNdfYWCv4b7ppN5uqEq5UjhP+t5DNxuKZH2QOql+wdcVc8HJoQ+tcsRNBhWrKs/yfsUh1/Bhj4aa6O6Qyu1a1NXDSZ+fH4pnvpw8q3s+tmPN/60KIpP8306QQYkx+IOQn8gP+ggQAAAAA4BkzPaafPFq1XK9YbtRqtmeVys9pela65R1Vs4q7ynHtRj03HvT/PxLyI/kpjQYAAAAAwLNI6ie1PfcAxqb1bCp6A6Az/v+ukA/lu7QXAAAAAADfZDNjyfRRbU4TorTsuTtLpXF/mpBbduymF5/RuiutYKV1rL/yUGf8/zMhv5Cf0Y4AAAAAAIyEpJ7W/FsEYwk9nfJvB/jj//rU20L+Tp6aepsGAgAAAAB8Q5X0eDo52z7t92r95+rl/YV7pl0x82YvbC6a/oNSzbwZhvxnTYYJzEWz95DCfgL/IXn+ww3N/L3791tj8XRqpV3wO8xbrXrZf/5l3g+cdFr1blmD8f0yO4FukWG6gWKtIcWWtE7VrG7VrIGqWZGqWU+r2rAy/PF/XT4U8rH8t3zI4QQAAAAAwDMqFUsng0F/PRVLpzT/LsBYMpZO9sb/NfmmkG/SUAAAAAAAfN12tUPpZHu7M8Lvz88386ZdazacYMi+8wWfFwcH/jvf8Lmp7nhm3lxeKZmLZtWuKzOfWzTVrl3xvyG2l48xv7xSmh82/q/Jx0I+Zh8AAAAAADBiIuP/sal1IX8vvz3116l1mgYAAAAA8HT3Y/GVE+l2Yd9k+G7E3hns//8J81t6fDadbp/uzfv3F76G5wFsje0ppzs7/2uYnG9p8eyMaB9vOo03VNnLV9W2Vb4bhsKyouv6BfbCYZFhumHj/zH5lpD/lH+Xb8lPOYYBAAAAAPhmSesr2r67KLFJfVbr3ejQe6Fg2v+0nk1Fbxh05v8LIWlOAAAAAMAIa9/XEtMzs7O/uODkwvn2kVH9vV8n4OR6U/GLqu7Z3t2iPXxK/v7V4ccIHFW1/O66u2M3i/um+d9W9vaOZ+ZXl88tmuVGfas7hT/XKzf45EDv0wL+bP9ivVUrKed/n/QfvMs186/nftad//+lkF9yLAAAAAAAMHoO6dMpJ+eP/4sjtAYAAAAAAKNsnP4/AAAAAAAjj/F/AAAAAABGH+P/AAAAAACMvs7z/28IeYO2AAAAAADgK2u/pMXEg8v3TNezHE9VCp6ZN8+snvnO0mpuaTW3ubqaD/4tr66uvmYumlt23XZ3DkyX66erKvda2arXVcXMnwkjLuxY9e0wIvjuAdt/wv+3ol844AbfEdCqO8ptVHf91Kv3O/3/x0I+ZpcBAAAAADBiEpqeTjmtutvp/38o5Ic0CgAAAAAAz6CTWnx2WmpL/gcE8tay53o7Nb1QKBSu3i4Uti99r1AonC+MB/3/R0I+osEAAAAAABghE/psqndPwO//x+T7Qn4iH8r35ec0DwAAAAAAz04X/4S21aqX/Zn/saSe1vz+vt5dGBvXZ1JNp/GGKnud/v/HQv5HPpIfy3/RdgAAAAAAPIP8Tr8/0B/cBigte67ejRnTdZHqfP7/c8HIPwAAAAAAI8Yf/7drzYbT+fw/8/8BAAAAABg5++b/0/8HAAAAAGB0+//+bID/AlULE9EAoAEA';
+
+describe('databases from the previous build', () => {
+  it('opens, reads and still accepts writes (bug: a changed opener could reject or ignore an existing graph)', async () => {
+    await mkdir(dirname(dbPath), { recursive: true });
+    await writeFile(dbPath, gunzipSync(Buffer.from(LEGACY_DB_GZ, 'base64')));
+    const s = await open();
+    expect((await s.entities()).map((e) => e.id).sort()).toEqual(['file:a.ts', 'file:b.ts', 'function:a.ts#run', 'project:legacy']);
+    const rels = await s.relationships();
+    expect(rels.map((r) => [r.id, r.relationship_type, r.source_entity_id, r.target_entity_id])).toEqual([['r1', 'imports', 'file:a.ts', 'file:b.ts']]);
+    expect(await s.getMeta('last_commit')).toBe('abc');
+    expect(await s.getFile('b.ts')).toEqual({ path: 'b.ts', hash: 'h-b', size: 10, language: 'typescript', mtimeMs: 6 });
+    expect((await s.embeddings('m')).map((e) => [e.entityId, e.textHash, Array.from(e.vector)])).toEqual([['file:a.ts', 'th', [0.5, -1, 2]]]);
+    expect((await s.lastRun())?.entities).toBe(4);
+
+    await s.setMeta('later', 'yes');
+    await s.close();
+    const again = await open();
+    expect(await again.getMeta('later')).toBe('yes');
+    expect(await again.getMeta('last_commit')).toBe('abc');
   });
 });
