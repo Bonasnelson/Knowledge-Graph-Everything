@@ -5,6 +5,7 @@ import ts from 'typescript';
 import type { Graph, RawRef } from './contracts.js';
 import { dirId, entityId, externalId, normalizePath, parseEntityId, projectId, relationshipId } from './ids.js';
 import { safePrint } from './redact.js';
+import { createPythonIndex, PYTHON_BUILTIN_CLASSES, type PyTarget } from './resolve-python.js';
 import { CONFIDENCE, REL_WEIGHTS, type Entity, type RelType, type Relationship, type Unresolved } from './schema.js';
 
 /** Resolution never touches the disk: files live under this virtual root. */
@@ -367,12 +368,54 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
 
   // ---- imports and type-only imports ----------------------------------------------------------
   const importBindings = new Map<string, Map<string, NameBinding>>();
+  const isPython = (p: string): boolean => /\.pyi?$/.test(p);
+  const pyIndex = createPythonIndex(filePaths);
+
+  /** Python has its own module rules, so it never goes through the TypeScript resolver. */
+  function resolvePythonImport(ref: RawRef, path: string): void {
+    const form = String(ref.metadata.form ?? 'import');
+    const dynamic = ref.metadata.dynamic === true;
+    const level = Number(ref.metadata.level ?? 0);
+    const module = String(ref.metadata.module ?? '');
+    const specifiers = (ref.metadata.specifiers as string[] | undefined) ?? [];
+    const targets: PyTarget[] = pyIndex.resolve({ level, module, specifiers }, path);
+    const own = targets.find((t) => t.kind === 'internal' && !t.viaSubmodule);
+    const m = importBindings.get(path) ?? new Map<string, NameBinding>();
+    for (const t of targets) {
+      if (t.kind === 'unresolved') {
+        addUnresolved(ref.type, ref, t.reason, t.target);
+        continue;
+      }
+      const targetId = t.kind === 'internal' ? entityId('file', t.path) : externalEntity(t.name, t.builtin, ref);
+      addEdge(ref.type, ref.sourceId, targetId, CONFIDENCE.resolved, ref, { specifiers: t.specifiers, form, dynamic });
+    }
+    for (const b of (ref.metadata.bindings as Binding[] | undefined) ?? []) {
+      if (m.has(b.local)) continue;
+      const first = targets[0];
+      if (!first || first.kind === 'unresolved') continue;
+      if (first.kind === 'external') {
+        m.set(b.local, { kind: 'external' });
+      } else if (form === 'from') {
+        const sub = targets.find((t) => t.kind === 'internal' && t.viaSubmodule && t.specifiers[0] === b.imported);
+        if (sub?.kind === 'internal') m.set(b.local, { kind: 'internal', path: sub.path, imported: '*' });
+        else if (own?.kind === 'internal') m.set(b.local, { kind: 'internal', path: own.path, imported: b.imported });
+      } else if (first.kind === 'internal' && (!module.includes('.') || b.local !== module.split('.')[0])) {
+        // `import a.b` binds `a`, the package, which this does not model; only a plain or aliased import binds its module.
+        m.set(b.local, { kind: 'internal', path: first.path, imported: '*' });
+      }
+    }
+    if (m.size > 0) importBindings.set(path, m);
+  }
   const exportFromRefs = new Map<string, { ref: RawRef; target: string }[]>();
   for (const ref of refs) {
     if (ref.type !== 'imports' && ref.type !== 'type-depends-on') continue;
     const src = byId.get(ref.sourceId);
     if (!src || src.kind !== 'file' || !src.file_path) {
       dropped.noSource++;
+      continue;
+    }
+    if (isPython(src.file_path)) {
+      resolvePythonImport(ref, src.file_path);
       continue;
     }
     const res = resolveModule(ref.targetText, src.file_path);
@@ -418,6 +461,14 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
     const out = new Map<string, string>();
     for (const e of topLevel.get(path)?.values() ?? []) {
       for (const n of (e.metadata.exportNames as string[] | undefined) ?? []) if (!out.has(n)) out.set(n, e.id);
+    }
+    if (isPython(path)) {
+      // A Python module's namespace includes what it imported, so `from pkg import Name` works through an __init__ re-export.
+      for (const [local, b] of importBindings.get(path) ?? []) {
+        if (out.has(local) || b.kind !== 'internal') continue;
+        const id = b.imported === '*' ? entityId('file', b.path) : exportsOf(b.path).get(b.imported);
+        if (id) out.set(local, id);
+      }
     }
     const stars: string[] = [];
     for (const { ref, target } of exportFromRefs.get(path) ?? []) {
@@ -476,6 +527,7 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
       const e = id ? byId.get(id) : undefined;
       return e ? descend(e, rest) : { kind: 'unresolved', reason: 'symbol-not-found' };
     }
+    if (mode === 'heritage' && isPython(file) && PYTHON_BUILTIN_CLASSES.has(head)) return { kind: 'dropped', why: 'global' };
     if (mode === 'heritage' && !GLOBALS.has(head)) return { kind: 'unresolved', reason: 'symbol-not-found' };
     return { kind: 'dropped', why: 'global' };
   }
