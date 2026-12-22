@@ -6,6 +6,7 @@ import type { FileRecord, Problem, RunRecord } from './contracts.js';
 import type { Entity } from './schema.js';
 import { parseEntityId } from './ids.js';
 import { extractFile } from './extract/index.js';
+import { initPython } from './extract/python.js';
 import { safePrint } from './redact.js';
 import { deriveResolverConfig, resolveGraph } from './resolve.js';
 import { scan, type SkipReason } from './scan.js';
@@ -165,6 +166,7 @@ async function run(opts: BuildOptions, force: boolean): Promise<BuildReport> {
         }
         const newAliases: Record<string, string> = {};
         let moved = 0;
+        if (changed.some((f) => f.language === 'python')) await initPython();
         for (const file of changed) {
           const wasStored = stored.get(file.path);
           const candidates = wasStored === undefined ? unmatched.get(file.hash) : undefined;

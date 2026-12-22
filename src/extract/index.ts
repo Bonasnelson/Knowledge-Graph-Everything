@@ -2,6 +2,7 @@ import type { Extraction } from '../contracts.js';
 import type { ScanFile } from '../scan.js';
 import { extractJson } from './json.js';
 import { extractMarkdown } from './markdown.js';
+import { extractPython } from './python.js';
 import { extractTypeScript } from './typescript.js';
 import { extractYaml } from './yaml.js';
 
@@ -11,6 +12,8 @@ export function extractFile(file: ScanFile): Extraction {
     case 'typescript':
     case 'javascript':
       return extractTypeScript(file);
+    case 'python':
+      return extractPython(file);
     case 'markdown':
       return extractMarkdown(file);
     case 'json':

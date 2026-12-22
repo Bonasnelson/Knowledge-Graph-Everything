@@ -24,6 +24,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@vscode/tree-sitter-wasm": "0.3.1",
     "agentdb": "3.10.1",
     "commander": "^12.1.0",
     "fast-glob": "^3.3.3",

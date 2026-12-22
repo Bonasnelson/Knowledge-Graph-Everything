@@ -46,6 +46,7 @@ const LANGUAGES: Record<string, string> = {
   md: 'markdown', markdown: 'markdown',
   json: 'json',
   yaml: 'yaml', yml: 'yaml',
+  py: 'python', pyi: 'python',
 };
 
 const MATCH_OPTS = { dot: true } as const;

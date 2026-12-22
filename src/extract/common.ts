@@ -3,7 +3,11 @@ import type { Entity } from '../schema.js';
 import type { ScanFile } from '../scan.js';
 
 export function isTestPath(path: string): boolean {
-  return /\.(test|spec)\.[^/]+$/.test(path) || /(^|\/)(__tests__|tests?)\//.test(path);
+  return (
+    /\.(test|spec)\.[^/]+$/.test(path) ||
+    /(^|\/)(__tests__|tests?)\//.test(path) ||
+    /(^|\/)(test_[^/]*|[^/]*_test|conftest)\.pyi?$/.test(path)
+  );
 }
 
 export function lineCount(content: string): number {
