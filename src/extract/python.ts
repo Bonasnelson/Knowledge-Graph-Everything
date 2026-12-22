@@ -1,4 +1,3 @@
-import { createRequire } from 'node:module';
 import type { Node as TsNode, Parser as TsParser } from '@vscode/tree-sitter-wasm';
 import { entityId } from '../ids.js';
 import { evidenceSnippet } from '../redact.js';
@@ -7,26 +6,14 @@ import type { Extraction, RawRef } from '../contracts.js';
 import type { ScanFile } from '../scan.js';
 import { makeFileEntity } from './common.js';
 
-// The package is CommonJS and its typings are an ES module, so load it through require and keep the types.
-const require = createRequire(import.meta.url);
-const tsw = require('@vscode/tree-sitter-wasm') as typeof import('@vscode/tree-sitter-wasm');
-
 let parser: TsParser | undefined;
-let initializing: Promise<void> | undefined;
 
-/** Load the WebAssembly runtime and the Python grammar once. The extractor itself is synchronous. */
-export function initPython(): Promise<void> {
-  initializing ??= (async () => {
-    await tsw.Parser.init();
-    const language = await tsw.Language.load(require.resolve('@vscode/tree-sitter-wasm/wasm/tree-sitter-python.wasm'));
-    const p = new tsw.Parser();
-    p.setLanguage(language);
-    parser = p;
-  })().catch((err: unknown) => {
-    initializing = undefined; // allow a retry after a failed load
-    throw err;
-  });
-  return initializing;
+/**
+ * Hand the extractor a ready tree-sitter parser with the Python grammar loaded. How the WebAssembly files are
+ * found differs between Node (python-node.ts) and a browser, so the loader lives outside this module.
+ */
+export function setPythonParser(p: TsParser | undefined): void {
+  parser = p;
 }
 
 const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);

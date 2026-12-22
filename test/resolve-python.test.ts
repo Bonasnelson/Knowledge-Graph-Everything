@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { createPythonIndex } from '../src/resolve-python.js';
-import { initPython } from '../src/extract/python.js';
+import { initPython } from '../src/extract/python-node.js';
 import { extractFile } from '../src/extract/index.js';
 import { deriveResolverConfig, resolveGraph } from '../src/resolve.js';
 import type { RawRef } from '../src/contracts.js';

@@ -6,7 +6,7 @@ import type { FileRecord, Problem, RunRecord } from './contracts.js';
 import type { Entity } from './schema.js';
 import { parseEntityId } from './ids.js';
 import { extractFile } from './extract/index.js';
-import { initPython } from './extract/python.js';
+import { initPython } from './extract/python-node.js';
 import { safePrint } from './redact.js';
 import { deriveResolverConfig, resolveGraph } from './resolve.js';
 import { scan, type SkipReason } from './scan.js';

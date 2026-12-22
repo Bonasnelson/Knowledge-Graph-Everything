@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { extractPython, initPython } from '../src/extract/python.js';
+import { extractPython } from '../src/extract/python.js';
+import { initPython } from '../src/extract/python-node.js';
 import { extractFile } from '../src/extract/index.js';
 import { isTestPath } from '../src/extract/common.js';
 import type { Extraction, RawRef } from '../src/contracts.js';
