@@ -1,4 +1,5 @@
 import { watch, type FSWatcher } from 'node:fs';
+import { isAbsolute, relative } from 'node:path';
 
 /** Folders whose changes never matter: an update writes `.kg` itself, and an install or a commit touches the others in bulk. */
 const ALWAYS_IGNORED = new Set(['.git', '.kg', 'node_modules']);
@@ -11,8 +12,8 @@ export interface WatchOptions {
   onError(error: unknown): void;
   /** How long changes must stop before an update runs. Default 300 ms. */
   debounceMs?: number;
-  /** Paths under the root, relative and with `/`, whose changes are ignored (for example a database kept inside the project). A path also covers what is inside it, names that continue it after a dash (SQLite's `graph.db-journal`), and the folders that hold it. */
-  ignore?: string[];
+  /** True for a path under the root (relative, with `/`) whose changes must not cause an update. Used for the graph's own files when they live inside the project. */
+  ignore?(path: string): boolean;
   /** Stops the watch. */
   signal?: AbortSignal;
 }
@@ -24,7 +25,6 @@ export interface WatchOptions {
  */
 export function watchProject(o: WatchOptions): Promise<void> {
   const debounceMs = o.debounceMs ?? 300;
-  const ignored = (o.ignore ?? []).map((p) => p.replace(/\\/g, '/'));
 
   return new Promise<void>((resolve, reject) => {
     if (o.signal?.aborted) return resolve();
@@ -72,7 +72,7 @@ export function watchProject(o: WatchOptions): Promise<void> {
         if (name !== null) {
           const rel = String(name).replace(/\\/g, '/');
           if (ALWAYS_IGNORED.has(rel.split('/')[0]!)) return;
-          if (ignored.some((p) => rel === p || rel.startsWith(p + '/') || rel.startsWith(p + '-') || p.startsWith(rel + '/'))) return;
+          if (o.ignore?.(rel)) return;
         }
         if (running) pending = true;
         else schedule();
@@ -86,4 +86,18 @@ export function watchProject(o: WatchOptions): Promise<void> {
     // Watch first and update second, so a change made during the first update is not missed.
     void run();
   });
+}
+
+/**
+ * The files an update itself writes when the graph database lives inside the project: the database, the
+ * SQLite side files (`-journal`, `-wal`), the temporary copy and `.lock` file the sql.js engine uses, the build lock,
+ * and the folders that hold them. Without this each update would start the next one.
+ */
+export function ignoreGraphFiles(root: string, dbPath: string): (path: string) => boolean {
+  const db = relative(root, dbPath).replace(/\\/g, '/');
+  if (db === '..' || db.startsWith('../') || isAbsolute(db)) return () => false;
+  const slash = db.lastIndexOf('/');
+  const dir = db.slice(0, slash + 1);
+  const name = db.slice(slash + 1);
+  return (p) => p === db || p.startsWith(db + '-') || (p.startsWith(`${dir}.${name}.`) && p.endsWith('.tmp')) || p === `${dir}lock` || p === `${db}.lock` || db.startsWith(p + '/');
 }

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { watchProject } from '../src/watch.js';
+import { ignoreGraphFiles, watchProject } from '../src/watch.js';
 
 let root: string;
 let stop: AbortController;
@@ -89,11 +89,13 @@ describe('watchProject', () => {
   });
 
   it('ignores extra paths, such as a database kept inside the project', async () => {
-    const w = start({ ignore: ['data/graph.db', 'data/lock'] });
+    const w = start({ ignore: ignoreGraphFiles(root, join(root, 'data', 'graph.db')) });
     await until(() => w.calls.n === 1);
     await put('data/graph.db', 'x');
     await put('data/graph.db-journal', 'x');
-    await put('data/lock/owner', 'x'); // a folder inside an ignored path
+    await put('data/lock', 'x');
+    await put('data/graph.db.lock', 'x'); // the sql.js engine's own lock
+    await put('data/.graph.db.123.abc-def.tmp', 'x'); // the copy the sql.js engine renames over the database
     await sleep(400);
     expect(w.calls.n).toBe(1);
     await put('data/other.txt', 'x');
@@ -195,5 +197,28 @@ describe('watchProject', () => {
 
   it('rejects when the folder does not exist', async () => {
     await expect(watchProject({ root: join(root, 'missing'), update: async () => {}, onError: () => {} })).rejects.toThrow();
+  });
+});
+
+describe('ignoreGraphFiles', () => {
+  const root = join(tmpdir(), 'proj');
+  it('covers the database, its side files, the sql.js temporary copy, the lock and the folders above', () => {
+    const ignore = ignoreGraphFiles(root, join(root, 'data', 'my.db'));
+    for (const p of ['data/my.db', 'data/my.db-journal', 'data/my.db-wal', 'data/.my.db.4321.0f3a-77.tmp', 'data/my.db.lock', 'data/lock', 'data']) expect(ignore(p), p).toBe(true);
+  });
+  it('leaves everything else, including look-alikes, to cause updates', () => {
+    const ignore = ignoreGraphFiles(root, join(root, 'data', 'my.db'));
+    for (const p of ['data/my.dbx', 'data/my.db.lockx', 'data/my.db.bak', 'data/other.ts', 'data/.my.db.1.tmpx', 'data/lock.ts', 'data/sub/lock', 'src/a.ts', 'my.db', 'lock', 'dat']) expect(ignore(p), p).toBe(false);
+  });
+  it('works for a database at the top of the project', () => {
+    const ignore = ignoreGraphFiles(root, join(root, 'g.db'));
+    expect(ignore('g.db')).toBe(true);
+    expect(ignore('.g.db.9.x.tmp')).toBe(true);
+    expect(ignore('lock')).toBe(true);
+    expect(ignore('src')).toBe(false);
+  });
+  it('ignores nothing when the database is outside the project', () => {
+    expect(ignoreGraphFiles(root, join(tmpdir(), 'elsewhere', 'g.db'))('g.db')).toBe(false);
+    expect(ignoreGraphFiles(root, join(root, '..', 'g.db'))('g.db')).toBe(false);
   });
 });

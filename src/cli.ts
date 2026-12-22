@@ -2,7 +2,7 @@
 import { createRequire } from 'node:module';
 import { realpathSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Command, CommanderError, Option } from 'commander';
 import { AnalysisError, cycles, hubs, impact, type CycleScope } from './analysis.js';
@@ -10,7 +10,7 @@ import { affectedByChange, diffGraphs, formatDiffMarkdown, shortestPath, unusedC
 import { communities, suggestLayers } from './communities.js';
 import { analyzeHistory } from './history.js';
 import { changedSince, commitHistory, GitError } from './git.js';
-import { watchProject } from './watch.js';
+import { ignoreGraphFiles, watchProject } from './watch.js';
 import { pastedTextFile } from './core/documents/index.js';
 import { LlmError, type LlmClient } from './core/llm/client.js';
 import { createAnthropicClient, DEFAULT_MODEL } from './llm/anthropic.js';
@@ -479,15 +479,12 @@ export async function runCli(argv: string[], io: Io): Promise<number> {
         first = false;
       };
       io.out(`Watching ${safePrint(root)}. Press Ctrl+C to stop.\n`);
-      // Keep the graph file out of the watch when it lives inside the project, or each update would trigger the next.
-      const rel = relative(root, dbPath ?? join(root, '.kg', 'graph.db')).replace(/\\/g, '/');
-      const lock = relative(root, join(dirname(dbPath ?? join(root, '.kg', 'graph.db')), 'lock')).replace(/\\/g, '/');
       await watchProject({
         root,
         update,
         onError: (e) => io.err(`Update failed: ${describe(e)}\n`),
         debounceMs: Number(o.debounce),
-        ignore: [rel, lock].filter((p) => !p.startsWith('..') && !isAbsolute(p)),
+        ignore: ignoreGraphFiles(root, dbPath ?? join(root, '.kg', 'graph.db')),
         signal: io.signal,
       });
     });
