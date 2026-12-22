@@ -1,13 +1,14 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import type { Platform } from './platform/types.js';
-  import type { Backend, LoadResult, ModelOutcome, PickedFile, Progress } from './backend/types.js';
+  import type { Backend, GroupsResult, LoadResult, ModelOutcome, PickedFile, Progress } from './backend/types.js';
   import ExportDialog from './components/ExportDialog.svelte';
   import GraphView from './components/GraphView.svelte';
   import ModelDialog from './components/ModelDialog.svelte';
   import SidePanel from './components/SidePanel.svelte';
   import Start from './components/Start.svelte';
   import { projectNameFrom } from './lib/pick.js';
+  import { groupColor } from './lib/view.js';
 
   interface Props {
     backend: Backend & { terminate(): void };
@@ -24,6 +25,9 @@
 
   let selected = $state<string | undefined>(undefined);
   let highlight = $state.raw<ReadonlySet<string>>(new Set());
+  /** Set while the picture is coloured by group. */
+  let grouping = $state.raw<GroupsResult | undefined>(undefined);
+  const LEGEND_GROUPS = 8;
   let tab = $state<'search' | 'details' | 'analysis' | 'files'>('search');
   let showExport = $state(false);
   let showModel = $state(false);
@@ -42,6 +46,7 @@
       loaded = result;
       selected = undefined;
       highlight = new Set();
+      grouping = undefined;
       modelNote = '';
       tab = 'search';
       starting = false;
@@ -65,6 +70,7 @@
     showModel = false;
     selected = undefined;
     highlight = new Set();
+    grouping = undefined;
     const parts = [`The model read the documents. The graph now has ${out.summary.entities.toLocaleString('en-US')} items.`];
     if (out.failed.length > 0) parts.push(`${out.failed.length} document${out.failed.length === 1 ? '' : 's'} could not be read by the model and keep the local result.`);
     if (out.aborted) parts.push('You stopped it before the end, so some documents keep the local result.');
@@ -90,12 +96,17 @@
           {#if loaded.view.nodes.length === 0}
             <div class="empty">The graph is empty.</div>
           {:else}
-            <GraphView view={loaded.view} {selected} {highlight} onselect={select} />
+            <GraphView view={loaded.view} {selected} {highlight} groupOf={grouping?.assign} onselect={select} />
             {#if loaded.view.notice || modelNote}
               <div class="notice" role="status">{modelNote}{modelNote && loaded.view.notice ? ' ' : ''}{loaded.view.notice ?? ''}</div>
             {/if}
             <div class="legend" aria-label="Legend">
-              {#each loaded.view.kinds as k (k.kind)}<span><span class="dot" style:background={k.color}></span>{k.kind} {k.count}</span>{/each}
+              {#if grouping}
+                {#each grouping.groups.slice(0, LEGEND_GROUPS) as g (g.index)}<span><span class="dot" style:background={groupColor(g.index)}></span>{g.name} {g.size}</span>{/each}
+                {#if grouping.groups.length > LEGEND_GROUPS}<span>and {grouping.groups.length - LEGEND_GROUPS} more groups</span>{/if}
+              {:else}
+                {#each loaded.view.kinds as k (k.kind)}<span><span class="dot" style:background={k.color}></span>{k.kind} {k.count}</span>{/each}
+              {/if}
             </div>
           {/if}
         </div>
@@ -109,7 +120,7 @@
           <div class="stat"><dt class="label">Skipped files</dt><dd class="num">{loaded.skipped.length.toLocaleString('en-US')}</dd></div>
         </dl>
       </div>
-      <SidePanel {backend} {loaded} {selected} bind:tab onselect={select} onhighlight={setHighlight} />
+      <SidePanel {backend} {loaded} {selected} {grouping} bind:tab onselect={select} onhighlight={setHighlight} oncolour={(g) => (grouping = g)} />
     </div>
   </div>
   <ExportDialog {backend} {platform} open={showExport} onclose={() => (showExport = false)} />

@@ -103,3 +103,18 @@ blockquote {
 .rows li.skip::before { content: ''; position: absolute; left: 12px; top: 16px; width: 6px; height: 6px; border-radius: 50%; background: var(--warn); }
 .rows li.skip .path { font-family: var(--mono); font-size: 11px; line-height: 1.5; color: var(--ink-2); white-space: normal; overflow-wrap: anywhere; }
 .rows li.skip .sub { display: block; white-space: normal; overflow-wrap: anywhere; line-height: 1.5; }
+
+/* groups: the same row as a hub, with one cohesion bar and the group colour as a dot */
+.rows li.grp { grid-template-columns: minmax(0, 1fr) 64px; column-gap: 12px; }
+.grp .bars { grid-column: 2; grid-row: 1 / span 2; align-self: center; display: grid; }
+.grp .meter { display: block; height: 4px; border-radius: 2px; background: var(--raised); overflow: hidden; }
+.rows.pick li.grp:hover .meter { background: var(--surface); }
+.grp .meter i { display: block; height: 100%; border-radius: 2px; background: var(--ink-2); }
+.grp .link { display: flex; align-items: center; }
+
+/* path question: two slots, then the steps */
+.ends { display: grid; gap: 4px; }
+.end { display: grid; grid-template-columns: 40px minmax(0, 1fr); align-items: baseline; gap: 8px; padding: 8px 12px; background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-ctl); }
+.end .endname { font-size: 13px; overflow-wrap: anywhere; color: var(--ink); }
+.rows.steps { padding-left: 0; }
+.rows.steps li { gap: 4px; padding-left: 0; padding-right: 0; }

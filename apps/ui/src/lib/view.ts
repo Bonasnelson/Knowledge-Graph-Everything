@@ -28,6 +28,11 @@ export const KIND_COLORS: Record<string, string> = {
   term: '#b8a58a',
   other: '#80848c',
 };
+// Colours for groups of files. Ten steps that stay apart on the dark canvas; a graph with more groups reuses them in order.
+export const GROUP_COLORS = ['#5b9cf5', '#3ecf8e', '#f0a63a', '#ec6fa8', '#4fc3e8', '#b58cf0', '#e8d44d', '#ef6a5e', '#2fb9a8', '#c4a27a'] as const;
+/** Items outside every group stay quiet. */
+export const UNGROUPED = '#4a4d54';
+export const groupColor = (index: number): string => GROUP_COLORS[index % GROUP_COLORS.length]!;
 export const colorOf = (kind: string): string => KIND_COLORS[kind] ?? KIND_COLORS.other!;
 
 export interface ViewNode {

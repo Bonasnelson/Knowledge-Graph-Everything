@@ -2,16 +2,18 @@
   import Graph from 'graphology';
   import forceAtlas2 from 'graphology-layout-forceatlas2';
   import Sigma from 'sigma';
-  import type { View } from '../lib/view.js';
+  import { groupColor, UNGROUPED, type View } from '../lib/view.js';
 
   interface Props {
     view: View;
     selected?: string;
     /** Items to bring forward; everything else is dimmed. Empty means no highlighting. */
     highlight?: ReadonlySet<string>;
+    /** Item id -> group index. When set, nodes take their group colour instead of their kind colour. */
+    groupOf?: Readonly<Record<string, number>>;
     onselect: (id: string) => void;
   }
-  let { view, selected, highlight, onselect }: Props = $props();
+  let { view, selected, highlight, groupOf, onselect }: Props = $props();
 
   let container: HTMLDivElement;
   // Raw state: the drawing objects are replaced whole when the view changes, and the effects below follow that.
@@ -61,7 +63,7 @@
   }
 
   // What the reducers below look at. Sigma reads them at draw time, so changing them and refreshing is enough.
-  const look: { selected?: string; dim: boolean; highlight: ReadonlySet<string>; near: ReadonlySet<string> } = { dim: false, highlight: new Set(), near: new Set() };
+  const look: { selected?: string; dim: boolean; highlight: ReadonlySet<string>; near: ReadonlySet<string>; groupOf?: Readonly<Record<string, number>> } = { dim: false, highlight: new Set(), near: new Set() };
 
   $effect(() => {
     const g = build(view);
@@ -74,6 +76,7 @@
         const faded = { ...font, color: FADED, labelVisibility: 'hidden' as const, backdropVisibility: 'hidden' as const };
         const base = {
           ...font, labelColor: a.labelColor as string, labelVisibility: a.hub || st.isHovered ? ('visible' as const) : ('auto' as const), backdropVisibility: 'hidden' as const,
+          ...(look.groupOf !== undefined && { color: look.groupOf[node] === undefined ? UNGROUPED : groupColor(look.groupOf[node]!) }),
         };
         if (node === look.selected) {
           return { ...base, zIndex: 2, backdropVisibility: 'visible', backdropArea: 'node' as const, labelVisibility: 'visible', labelColor: INK, backdropColor: rgba(LIME, 0.08), backdropPadding: 4, backdropBorderColor: LIME, backdropBorderWidth: 1.5 };
@@ -101,6 +104,7 @@
     look.selected = selected;
     look.highlight = highlight ?? new Set();
     look.dim = look.highlight.size > 0;
+    look.groupOf = groupOf;
     const near = new Set<string>();
     if (selected !== undefined && g.hasNode(selected)) {
       near.add(selected);
