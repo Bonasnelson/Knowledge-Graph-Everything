@@ -77,11 +77,17 @@ function placeholders(n: number): string {
 
 export async function openStore(path: string): Promise<KgStore> {
   await mkdir(dirname(path), { recursive: true });
-  let db: Db;
+  let db: Db | undefined;
   try {
     db = (await quietly(() => createDatabase(path))) as Db;
     db.exec(SCHEMA);
   } catch (err) {
+    // A file that opens but is not our database must not stay locked (Windows cannot delete an open file).
+    try {
+      db?.close();
+    } catch {
+      /* already unusable */
+    }
     throw new StoreError(`Cannot open the graph database at ${path}: ${redact(err instanceof Error ? err.message : String(err))}`);
   }
   const engine = db.constructor.name === 'SqlJsDatabase' ? 'sql.js' : 'better-sqlite3';
