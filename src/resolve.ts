@@ -1,5 +1,5 @@
 import { sha256Hex } from './core/sha256.js';
-import { builtinModules } from 'node:module';
+import { NODE_BUILTINS } from './core/builtins.js';
 import picomatch from 'picomatch';
 import ts from 'typescript';
 import type { Graph, RawRef } from './contracts.js';
@@ -171,7 +171,7 @@ function externalName(spec: string): { name: string; builtin: boolean } {
   if (spec.startsWith('node:')) return { name: safePrint(spec).slice(0, 200), builtin: true };
   const parts = spec.split('/');
   const pkg = spec.startsWith('@') ? parts.slice(0, 2).join('/') : (parts[0] ?? spec);
-  if (builtinModules.includes(spec) || (!spec.startsWith('@') && builtinModules.includes(parts[0] ?? ''))) {
+  if (NODE_BUILTINS.includes(spec) || (!spec.startsWith('@') && NODE_BUILTINS.includes(parts[0] ?? ''))) {
     return { name: `node:${safePrint(spec).slice(0, 200)}`, builtin: true };
   }
   return { name: safePrint(pkg).slice(0, 200), builtin: false };
