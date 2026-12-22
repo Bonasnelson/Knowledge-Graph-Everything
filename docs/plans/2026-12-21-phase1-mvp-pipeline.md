@@ -39,10 +39,11 @@ Rules for every task: tests build secrets and hostile names at run time in a tem
   Test: relative and tsconfig-paths resolution; out-of-root target becomes external; unresolved never an edge; delete B and add C scenarios
   Verify: `npx vitest run test/resolve.test.ts test/validate.test.ts` -> passed
   Done: 29 tests pass (20 resolve, 9 validate; 115 total), typecheck exit 0, 2026-12-21. `deriveResolverConfig` distils tsconfig and package.json into small JSON (store it in meta in task 8); `resolveGraph` is pure. Delete/add scenarios belong to task 8 (update vs rebuild). Limits: `import {a} from x; export {a}` is not followed as a re-export; inherited `this.m()` calls are dropped; code-name references with no match are dropped and counted, ambiguous ones go to unresolved.
-- [ ] 8. Store and build/update: agentdb SQLite store, raw store, one transaction, temp-and-rename, lock, schema version, move aliases, full rebuild, run history.
+- [x] 8. Store and build/update: agentdb SQLite store, raw store, one transaction, temp-and-rename, lock, schema version, move aliases, full rebuild, run history.
   Files: src/store.ts, src/build.ts, tests
   Test: two builds identical; update equals full rebuild; move, delete, edit; empty repo; crash injection keeps old DB; second run blocked; raw DB bytes contain no planted secret
   Verify: `npx vitest run test/store.test.ts test/build.test.ts` -> passed
+  Done: 12 store + 15 build tests pass on native better-sqlite3, and the same 27 pass on sql.js (`npm run test:sqljs`); 142 total, typecheck exit 0, 2026-12-21. Deviation: one SQLite transaction replaces temp-and-rename (a crash or validation error rolls back, so the old graph survives; the crash test proves it). `buildGraph` re-extracts everything, `updateGraph` only changed files; both rerun resolution on all raw records. Moves are detected within one run by equal content hash; aliases follow chained moves. Files past `maxFiles` are neither added nor deleted and the report says `truncated`.
 - [ ] 9. Analysis: runtime and type graphs, cycles (SCC, self-loops), impact, neighbours, hubs.
   Files: src/analysis.ts, test/analysis.test.ts
   Test: regression: type-only cycle gives zero runtime cycles, real cycle found, contains ignored, impact excludes type-only

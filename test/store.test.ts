@@ -168,6 +168,8 @@ describe('derived graph', () => {
     expect((await s.neighbors('file:old.ts', { direction: 'out' })).map((e) => e.id)).toEqual(['file:b.ts']);
     await s.replaceDerived({ ...graph() });
     expect(await s.aliases()).toEqual({ 'file:old.ts': 'file:a.ts' }); // earlier aliases persist
+    await s.replaceDerived({ ...graph(), entities: graph().entities.filter((e) => e.id !== 'file:a.ts'), relationships: [] });
+    expect(await s.aliases()).toEqual({}); // the target was deleted, so the alias goes too
   });
 });
 

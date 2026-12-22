@@ -211,6 +211,8 @@ export async function openStore(path: string): Promise<KgStore> {
       for (const [oldId, newId] of Object.entries(g.aliases ?? {})) insA.run(oldId, newId);
       // An old id that is a live entity again no longer needs an alias.
       q('DELETE FROM aliases WHERE old_id IN (SELECT id FROM entities)').run();
+      // ...and an alias whose target has since been deleted points at nothing.
+      q('DELETE FROM aliases WHERE new_id NOT IN (SELECT id FROM entities)').run();
     },
 
     async entities(filter: EntityFilter = {}) {
