@@ -1,0 +1,88 @@
+<script lang="ts">
+  import type { PickedFile, Progress } from '../backend/types.js';
+  import { filesFromDrop, filesFromList } from '../lib/pick.js';
+
+  interface Props {
+    busy: boolean;
+    progress?: Progress;
+    error?: string;
+    onbuild: (files: PickedFile[], pasted: string) => void;
+    oncancel: () => void;
+  }
+  let { busy, progress, error, onbuild, oncancel }: Props = $props();
+
+  let files = $state.raw<PickedFile[]>([]);
+  let pasted = $state('');
+  let over = $state(false);
+  let reading = $state(false);
+  let fileInput: HTMLInputElement;
+  let folderInput: HTMLInputElement;
+
+  const totalSize = $derived(files.reduce((a, f) => a + f.size, 0));
+  const size = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+  const canBuild = $derived(!busy && !reading && (files.length > 0 || pasted.trim() !== ''));
+  const stageText = $derived(progress?.stage === 'building' ? 'Building the graph' : progress?.stage === 'model' ? 'Asking the model' : 'Reading files');
+
+  async function drop(event: DragEvent) {
+    event.preventDefault();
+    over = false;
+    if (event.dataTransfer === null) return;
+    reading = true;
+    try {
+      files = await filesFromDrop(event.dataTransfer);
+    } finally {
+      reading = false;
+    }
+  }
+  function picked(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    if (input.files !== null) files = filesFromList(input.files);
+    input.value = '';
+  }
+</script>
+
+<div class="start">
+  <header>
+    <h1>Graph Studio</h1>
+    <p class="lede">Drop documents, code or a whole folder, or paste a long text. You get a graph you can explore, and you can export it in the format you need.</p>
+  </header>
+
+  <div class={["drop", over && "over"]} role="group" aria-label="Drop files or a folder here" ondragover={(e) => { e.preventDefault(); over = true; }} ondragleave={() => (over = false)} ondrop={drop}>
+    <strong>{reading ? 'Reading the dropped items…' : 'Drop files or a folder here'}</strong>
+    <span class="muted">Text, Markdown, PDF, Word (.docx) and source code</span>
+    <div class="row">
+      <button class="btn" type="button" onclick={() => fileInput.click()} disabled={busy}>Choose files</button>
+      <button class="btn" type="button" onclick={() => folderInput.click()} disabled={busy}>Choose a folder</button>
+    </div>
+    <input bind:this={fileInput} type="file" multiple hidden onchange={picked} />
+    <input bind:this={folderInput} type="file" webkitdirectory hidden onchange={picked} />
+  </div>
+
+  {#if files.length > 0}
+    <div class="picked">
+      <span><strong>{files.length.toLocaleString('en-US')}</strong> file{files.length === 1 ? '' : 's'} picked, {size(totalSize)}</span>
+      <button class="link" type="button" onclick={() => (files = [])} disabled={busy}>Clear</button>
+    </div>
+  {/if}
+
+  <label class="paste">
+    <span><strong>Or paste text</strong> <span class="muted">(an article, notes, a transcript)</span></span>
+    <textarea bind:value={pasted} placeholder="Paste a long text here" disabled={busy}></textarea>
+  </label>
+
+  {#if error}<p class="error" role="alert">{error}</p>{/if}
+
+  {#if busy}
+    <div class="busy" role="status">
+      <strong>{stageText}</strong>
+      {#if progress && progress.total > 0}<progress value={progress.done} max={progress.total}></progress>{:else}<progress></progress>{/if}
+      {#if progress?.path}<span class="muted path">{progress.path}</span>{/if}
+      <div><button class="btn" type="button" onclick={oncancel}>Cancel</button></div>
+    </div>
+  {:else}
+    <div class="actions">
+      <button class="btn primary" type="button" disabled={!canBuild} onclick={() => onbuild(files, pasted)}>Build the graph</button>
+      <span class="privacy">Everything is read and built in this page. Nothing is uploaded.</span>
+    </div>
+  {/if}
+</div>
