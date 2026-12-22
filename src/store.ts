@@ -293,3 +293,8 @@ function toFileRecord(r: Record<string, unknown>): FileRecord {
   if (r.error !== null && r.error !== undefined) rec.error = String(r.error);
   return rec;
 }
+
+/** The whole derived graph, as the analysis and export modules take it. */
+export async function readGraph(store: GraphStore): Promise<Graph> {
+  return { entities: await store.entities(), relationships: await store.relationships(), unresolved: await store.unresolved() };
+}

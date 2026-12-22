@@ -1,2 +1,12 @@
-﻿export {};
-
+export { buildGraph, updateGraph, BuildError } from './build.js';
+export type { BuildOptions, BuildReport } from './build.js';
+export { openStore, readGraph, StoreError } from './store.js';
+export type { KgStore } from './store.js';
+export { exportGraph, ADAPTERS, FORMATS } from './export/index.js';
+export { ExportError } from './export/writer.js';
+export { summarize } from './report.js';
+export { resolveConfig } from './config.js';
+export { loadConfigFile } from './config-file.js';
+export * as analyze from './analysis.js';
+export type { Graph, ExportAdapter, ExportOptions, ExportReport, Problem } from './contracts.js';
+export type { Entity, Relationship, Unresolved, EntityKind, RelType } from './schema.js';

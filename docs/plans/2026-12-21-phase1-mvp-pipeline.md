@@ -64,7 +64,8 @@ Rules for every task: tests build secrets and hostile names at run time in a tem
   Files: src/export/obsidian.ts, test/export-obsidian.test.ts
   Test: frontmatter re-parses to input; wikilinks resolve to existing notes; hostile fence/`]]`/Templater text inert; user-edited note skipped and reported; stale cleanup only for manifest files
   Verify: `npx vitest run test/export-obsidian.test.ts` -> passed
-- [ ] 13. CLI, library index, report, config file loading.
+- [x] 13. CLI, library index, report, config file loading.
+  Done: 16 CLI tests pass (230 total; 28 on sql.js), typecheck exit 0, 2026-12-21. Commands: build, update, analyze cycles|impact|neighbors|hubs, export <format>, report; `--json` on all; `kg.config.json` in the project root is read as untrusted (64 KiB, regular file, limits can only be lowered); analyze cycles exits 2 when it finds cycles; read commands never create a database. Running the built CLI on this repo found 3 real bugs that the fixture tests had missed (external modules carrying the first importer's path, recursion reported as a cycle, build on a missing folder), fixed with regression tests in the previous commit. Independent check: a regex script over src/ finds 29 files, 65 relative value imports and 0 cycles, which matches the tool. Not verified: the `kg` bin through `npm link` or `npx`.
   Files: src/cli.ts, src/index.ts, src/report.ts, test/cli.test.ts
   Test: end-to-end on a temp fixture: build, update, analyze cycles (exit 2), export; `--json` output parses; terminal control characters stripped
   Verify: `npm run build && npx vitest run test/cli.test.ts` -> passed

@@ -1,0 +1,21 @@
+import type { ExportAdapter, ExportOptions, ExportReport, Graph } from '../contracts.js';
+import { jsonAdapter, jsonlAdapter } from './json.js';
+import { neo4jCsvAdapter, neo4jCypherAdapter } from './neo4j.js';
+import { obsidianAdapter } from './obsidian.js';
+
+/** Every export format by the name used on the command line. Each adapter stands alone; none reads another's output. */
+export const ADAPTERS: Readonly<Record<string, ExportAdapter>> = {
+  json: jsonAdapter,
+  jsonl: jsonlAdapter,
+  'neo4j-cypher': neo4jCypherAdapter,
+  'neo4j-csv': neo4jCsvAdapter,
+  obsidian: obsidianAdapter,
+};
+
+export const FORMATS: readonly string[] = Object.keys(ADAPTERS);
+
+export function exportGraph(graph: Graph, format: string, out: string, options: ExportOptions = {}): Promise<ExportReport> {
+  const adapter = Object.hasOwn(ADAPTERS, format) ? ADAPTERS[format] : undefined;
+  if (!adapter) throw new Error(`Unknown export format "${format}". Choose one of: ${FORMATS.join(', ')}.`);
+  return adapter.export(graph, out, options);
+}

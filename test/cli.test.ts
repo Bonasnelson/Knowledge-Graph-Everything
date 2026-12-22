@@ -1,0 +1,184 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { mkdtemp, mkdir, writeFile, rm, readFile, readdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { runCli } from '../src/cli.js';
+
+let base: string;
+let root: string;
+
+async function put(rel: string, content: string): Promise<void> {
+  const p = join(root, rel);
+  await mkdir(join(p, '..'), { recursive: true });
+  await writeFile(p, content);
+}
+
+async function kg(...args: string[]): Promise<{ code: number; out: string; err: string }> {
+  let out = '';
+  let err = '';
+  const code = await runCli(args, { out: (s) => (out += s), err: (s) => (err += s), cwd: base });
+  return { code, out, err };
+}
+
+beforeEach(async () => {
+  base = await mkdtemp(join(tmpdir(), 'kg-cli-'));
+  root = join(base, 'demo');
+  await mkdir(root);
+  await put('package.json', JSON.stringify({ name: 'demo' }));
+  await put('src/a.ts', "import { b } from './b';\nexport const a = b;\n");
+  await put('src/b.ts', "import { a } from './a';\nexport const b = 1;\nexport const c = a;\n");
+  await put('src/lone.ts', "import type { T } from './types';\nexport const lone = 1;\n");
+  await put('src/types.ts', 'export interface T { x: number }\n');
+});
+afterEach(async () => {
+  await rm(base, { recursive: true, force: true });
+});
+
+describe('kg build and update', () => {
+  it('builds, prints counts, and --json parses to the same numbers', async () => {
+    const text = await kg('build', 'demo');
+    expect(text.code).toBe(0);
+    expect(text.out).toContain('Built "demo"');
+    const json = await kg('update', 'demo', '--json');
+    expect(json.code).toBe(0);
+    const r = JSON.parse(json.out);
+    // package.json + 4 sources = 5 files; nothing changed on the second run
+    expect(r.filesScanned).toBe(5);
+    expect(r.filesChanged).toBe(0);
+    expect(r.projectName).toBe('demo');
+    expect(r.relationships).toBeGreaterThan(0);
+  });
+
+  it('applies kg.config.json excludes and ignores values that would raise limits', async () => {
+    await put('kg.config.json', JSON.stringify({ exclude: ['src/lone.ts'], limits: { maxFiles: 99999999 } }));
+    const r = JSON.parse((await kg('build', 'demo', '--json')).out);
+    // package.json, kg.config.json, a.ts, b.ts, types.ts
+    expect(r.filesScanned).toBe(5);
+    const files = JSON.parse((await kg('export', 'json', '--root', 'demo', '--out', 'out', '--json')).out);
+    expect(files.files).toContain('graph.json');
+    const g = JSON.parse(await readFile(join(base, 'out', 'graph.json'), 'utf8'));
+    expect(g.entities.some((e: { id: string }) => e.id === 'file:src/lone.ts')).toBe(false);
+  });
+
+  it('fails with exit 1 and a plain message on a malformed config file', async () => {
+    await put('kg.config.json', '{ nope');
+    const r = await kg('build', 'demo');
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('kg.config.json is not valid JSON');
+  });
+
+  it('fails with exit 1 when the root does not exist', async () => {
+    const r = await kg('build', 'missing');
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/^error: /);
+  });
+});
+
+describe('kg analyze', () => {
+  beforeEach(async () => {
+    await kg('build', 'demo');
+  });
+
+  it('exits 2 and names the cycle when a runtime cycle exists', async () => {
+    const r = await kg('analyze', 'cycles', '--root', 'demo', '--json');
+    expect(r.code).toBe(2);
+    const cycles = JSON.parse(r.out);
+    expect(cycles).toHaveLength(1);
+    expect(cycles[0].nodes).toEqual(['file:src/a.ts', 'file:src/b.ts']);
+  });
+
+  it('exits 0 when the cycle is gone and a type-only import is not a runtime cycle', async () => {
+    await put('src/b.ts', 'export const b = 1;\n');
+    await kg('update', 'demo');
+    const r = await kg('analyze', 'cycles', '--root', 'demo');
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('No cycles');
+  });
+
+  it('impact takes a relative path and lists dependants with depth', async () => {
+    await put('src/b.ts', 'export const b = 1;\n');
+    await kg('update', 'demo');
+    const r = await kg('analyze', 'impact', 'src/b.ts', '--root', 'demo', '--json');
+    expect(r.code).toBe(0);
+    const hits = JSON.parse(r.out);
+    expect(hits.map((h: { id: string; depth: number }) => [h.id, h.depth])).toContainEqual(['file:src/a.ts', 1]);
+  });
+
+  it('impact on an unknown name exits 1 without a stack trace', async () => {
+    const r = await kg('analyze', 'impact', 'src/nope.ts', '--root', 'demo');
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('No entity matches');
+    expect(r.err).not.toContain('    at ');
+  });
+
+  it('neighbors and hubs run and report the file graph', async () => {
+    const n = JSON.parse((await kg('analyze', 'neighbors', 'file:src/a.ts', '--root', 'demo', '--json')).out);
+    expect(n.map((e: { id: string }) => e.id)).toContain('file:src/b.ts');
+    const h = JSON.parse((await kg('analyze', 'hubs', '--root', 'demo', '--top', '2', '--kind', 'file', '--json')).out);
+    expect(h).toHaveLength(2);
+  });
+
+  it('rejects a non-numeric --top instead of passing NaN on', async () => {
+    const r = await kg('analyze', 'hubs', '--root', 'demo', '--top', 'abc');
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('--top');
+  });
+
+  it('does not create a database when none exists', async () => {
+    const r = await kg('analyze', 'hubs', '--root', 'nowhere');
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('kg build');
+    await expect(readdir(join(base, 'nowhere'))).rejects.toThrow();
+  });
+});
+
+describe('kg export and report', () => {
+  beforeEach(async () => {
+    await kg('build', 'demo');
+  });
+
+  it('exports every format into its own folder', async () => {
+    for (const f of ['json', 'jsonl', 'neo4j-cypher', 'neo4j-csv', 'obsidian']) {
+      const r = await kg('export', f, '--root', 'demo', '--out', `out-${f}`);
+      expect(r.code, r.err).toBe(0);
+      expect((await readdir(join(base, `out-${f}`))).length).toBeGreaterThan(1);
+    }
+  });
+
+  it('refuses an unknown format and a non-empty foreign folder', async () => {
+    const bad = await kg('export', 'graphml', '--root', 'demo', '--out', 'o');
+    expect(bad.code).toBe(1);
+    expect(bad.err).toContain('Unknown export format');
+    await mkdir(join(base, 'mine'));
+    await writeFile(join(base, 'mine', 'notes.txt'), 'keep');
+    const r = await kg('export', 'json', '--root', 'demo', '--out', 'mine');
+    expect(r.code).toBe(1);
+    expect(await readFile(join(base, 'mine', 'notes.txt'), 'utf8')).toBe('keep');
+  });
+
+  it('report counts match the stored graph', async () => {
+    const r = JSON.parse((await kg('report', '--root', 'demo', '--json')).out);
+    await kg('export', 'json', '--root', 'demo', '--out', 'o2');
+    const g = JSON.parse(await readFile(join(base, 'o2', 'graph.json'), 'utf8'));
+    expect(r.entities).toBe(g.entities.length);
+    expect(r.relationships).toBe(g.relationships.length);
+    expect(r.relationshipsByType.imports).toBe(2);
+    expect(r.relationshipsByType['type-depends-on']).toBe(1);
+  });
+
+  it('strips terminal control characters from text output', async () => {
+    await put('src/evil.ts', "import x from './\u001b[2Jgone';\nexport const e = x;\n");
+    await kg('update', 'demo');
+    const r = await kg('report', '--root', 'demo');
+    expect(r.out).toContain('gone');
+    expect(r.out).not.toContain('\u001b');
+  });
+});
+
+describe('kg usage', () => {
+  it('shows help with exit 0 and an unknown command with exit 1', async () => {
+    expect((await kg('--help')).code).toBe(0);
+    const bad = await kg('frobnicate');
+    expect(bad.code).toBe(1);
+  });
+});

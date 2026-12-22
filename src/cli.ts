@@ -1,0 +1,218 @@
+#!/usr/bin/env node
+import { createRequire } from 'node:module';
+import { realpathSync } from 'node:fs';
+import { stat } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { Command, CommanderError, Option } from 'commander';
+import { AnalysisError, cycles, hubs, impact, type CycleScope } from './analysis.js';
+import { BuildError, buildGraph, updateGraph, type BuildReport } from './build.js';
+import { loadConfigFile } from './config-file.js';
+import { exportGraph, FORMATS } from './export/index.js';
+import { ExportError } from './export/writer.js';
+import { entityId } from './ids.js';
+import { redact, safePrint } from './redact.js';
+import { formatBuild, formatSummary, summarize } from './report.js';
+import { ENTITY_KINDS, type EntityKind } from './schema.js';
+import { openStore, readGraph, StoreError, type KgStore } from './store.js';
+import type { Graph } from './contracts.js';
+
+export interface Io {
+  out(text: string): void;
+  err(text: string): void;
+  cwd: string;
+}
+
+/** A mistake by the person typing the command: reported plainly, exit code 1. */
+class CliError extends Error {}
+
+const EXIT_CYCLES = 2;
+
+function version(): string {
+  try {
+    return (createRequire(import.meta.url)('../package.json') as { version: string }).version;
+  } catch {
+    return 'unknown';
+  }
+}
+
+function positiveInt(name: string): (v: string) => number {
+  return (v) => {
+    if (!/^[1-9]\d{0,8}$/.test(v)) throw new CliError(`${name} must be a positive whole number, not "${safePrint(v)}".`);
+    return Number(v);
+  };
+}
+
+export async function runCli(argv: string[], io: Io): Promise<number> {
+  let code = 0;
+  const line = (text: string) => io.out(text + '\n');
+  const emit = (data: unknown, text: () => string, json: boolean) => line(json ? JSON.stringify(data, null, 2) : text());
+
+  const dbFor = (o: { root: string; db?: string }) => (o.db ? resolve(io.cwd, o.db) : join(resolve(io.cwd, o.root), '.kg', 'graph.db'));
+
+  async function withGraph<T>(o: { root: string; db?: string }, fn: (graph: Graph, store: KgStore) => Promise<T>): Promise<T> {
+    const path = dbFor(o);
+    // openStore creates missing folders and files, so look first: a read command must not create a database.
+    const exists = await stat(path).then((s) => s.isFile(), () => false);
+    if (!exists) throw new CliError(`No graph found at ${safePrint(path)}. Run "kg build" first.`);
+    const store = await openStore(path);
+    try {
+      return await fn(await readGraph(store), store);
+    } finally {
+      await store.close();
+    }
+  }
+
+  /** An entity id as written, an id that moved, or a path relative to the project root. */
+  function resolveId(graph: Graph, aliases: Record<string, string>, arg: string): string {
+    if (graph.entities.some((e) => e.id === arg)) return arg;
+    const moved = Object.hasOwn(aliases, arg) ? aliases[arg] : undefined;
+    if (moved !== undefined) return moved;
+    const asFile = entityId('file', arg);
+    if (graph.entities.some((e) => e.id === asFile)) return asFile;
+    throw new CliError(`No entity matches "${safePrint(arg)}". Use an id such as file:src/a.ts, or a path relative to the project root.`);
+  }
+
+  const program = new Command('kg')
+    .description('Build one knowledge graph of a codebase and export it to other tools.')
+    .version(version())
+    .showHelpAfterError()
+    .exitOverride()
+    .configureOutput({ writeOut: (s) => io.out(s), writeErr: (s) => io.err(s) });
+
+  const rootOption = () => new Option('--root <dir>', 'project folder').default('.');
+  const dbOption = () => new Option('--db <file>', 'graph database (default: <root>/.kg/graph.db)');
+  const jsonOption = () => new Option('--json', 'machine-readable output');
+
+  for (const mode of ['build', 'update'] as const) {
+    program
+      .command(`${mode} [root]`)
+      .description(mode === 'build' ? 'Scan the project and rebuild the graph from scratch.' : 'Scan the project and re-read only files that changed.')
+      .addOption(dbOption())
+      .addOption(jsonOption())
+      .option('--allow-broad-root', 'allow a drive root or home folder as the project root')
+      .action(async (rootArg: string | undefined, o: { db?: string; json?: boolean; allowBroadRoot?: boolean }) => {
+        const root = resolve(io.cwd, rootArg ?? '.');
+        const user = await loadConfigFile(root);
+        const run = mode === 'build' ? buildGraph : updateGraph;
+        const report: BuildReport = await run({ root, dbPath: o.db ? resolve(io.cwd, o.db) : undefined, user, allowBroadRoot: o.allowBroadRoot });
+        emit(report, () => formatBuild(mode, report), !!o.json);
+      });
+  }
+
+  const analyze = program.command('analyze').description('Questions about the stored graph.');
+
+  analyze
+    .command('cycles')
+    .description('Find import cycles between files. Exits 2 when any are found.')
+    .addOption(rootOption()).addOption(dbOption()).addOption(jsonOption())
+    .addOption(new Option('--scope <scope>', 'which edges count').choices(['runtime', 'type', 'all']).default('runtime'))
+    .option('--include-dynamic', 'count dynamic import() edges')
+    .action(async (o: { root: string; db?: string; json?: boolean; scope: CycleScope; includeDynamic?: boolean }) => {
+      const found = await withGraph(o, async (g) => cycles(g, { scope: o.scope, includeDynamic: o.includeDynamic }));
+      emit(found, () => (found.length === 0 ? 'No cycles found.' : found.map((c) => `Cycle of ${c.nodes.length}: ${c.path.map(safePrint).join(' -> ')}`).join('\n')), !!o.json);
+      if (found.length > 0) code = EXIT_CYCLES;
+    });
+
+  analyze
+    .command('impact <entity>')
+    .description('Everything that depends on a file or symbol, directly or indirectly.')
+    .addOption(rootOption()).addOption(dbOption()).addOption(jsonOption())
+    .option('--include-types', 'also follow type-only dependencies')
+    .addOption(new Option('--max-depth <n>', 'stop after n steps').argParser(positiveInt('--max-depth')))
+    .action(async (arg: string, o: { root: string; db?: string; json?: boolean; includeTypes?: boolean; maxDepth?: number }) => {
+      const hits = await withGraph(o, async (g, store) => {
+        const aliases = await store.aliases();
+        return impact(g, resolveId(g, aliases, arg), { includeTypes: o.includeTypes, maxDepth: o.maxDepth, aliases });
+      });
+      emit(
+        hits,
+        () => (hits.length === 0 ? 'Nothing depends on it.' : hits.map((h) => `${h.depth}  ${safePrint(h.id)}  (${h.via}, confidence ${h.confidence})`).join('\n')),
+        !!o.json,
+      );
+    });
+
+  analyze
+    .command('neighbors <entity>')
+    .description('Entities directly connected to a file or symbol.')
+    .addOption(rootOption()).addOption(dbOption()).addOption(jsonOption())
+    .addOption(new Option('--direction <d>', 'edge direction').choices(['in', 'out', 'both']).default('both'))
+    .addOption(new Option('--depth <n>', 'steps to follow').argParser(positiveInt('--depth')).default(1))
+    .action(async (arg: string, o: { root: string; db?: string; json?: boolean; direction: 'in' | 'out' | 'both'; depth: number }) => {
+      const found = await withGraph(o, async (g, store) => store.neighbors(resolveId(g, await store.aliases(), arg), { direction: o.direction, depth: o.depth }));
+      emit(found, () => (found.length === 0 ? 'No neighbours.' : found.map((e) => `${safePrint(e.id)}  (${e.kind})`).join('\n')), !!o.json);
+    });
+
+  analyze
+    .command('hubs')
+    .description('The most connected entities.')
+    .addOption(rootOption()).addOption(dbOption()).addOption(jsonOption())
+    .addOption(new Option('--top <n>', 'how many to list').argParser(positiveInt('--top')).default(10))
+    .addOption(new Option('--kind <kind>', 'only this kind of entity').choices([...ENTITY_KINDS]))
+    .action(async (o: { root: string; db?: string; json?: boolean; top: number; kind?: EntityKind }) => {
+      const found = await withGraph(o, async (g) => hubs(g, { top: o.top, kind: o.kind }));
+      emit(found, () => found.map((h) => `${h.total}  ${safePrint(h.id)}  (in ${h.fanIn}, out ${h.fanOut})`).join('\n') || 'No dependencies found.', !!o.json);
+    });
+
+  program
+    .command('export <format>')
+    .description(`Write the graph in another format (${FORMATS.join(', ')}) into a folder.`)
+    .addOption(rootOption()).addOption(dbOption()).addOption(jsonOption())
+    .requiredOption('--out <dir>', 'folder to write into')
+    .option('--force', 'write into a non-empty folder that has no export manifest; files that are not ours are still left alone')
+    .option('--safe-csv', 'prefix CSV text cells that spreadsheets would read as formulas')
+    .action(async (format: string, o: { root: string; db?: string; json?: boolean; out: string; force?: boolean; safeCsv?: boolean }) => {
+      const result = await withGraph(o, (g) => exportGraph(g, format, resolve(io.cwd, o.out), { force: o.force, safeCsv: o.safeCsv }));
+      emit(
+        result,
+        () => {
+          const lines = [`Wrote ${result.files.length} files to ${safePrint(o.out)}.`];
+          for (const s of result.skipped ?? []) lines.push(`Left alone (${s.reason}): ${safePrint(s.path)}`);
+          for (const r of result.removed ?? []) lines.push(`Removed stale file: ${safePrint(r)}`);
+          for (const l of result.losses) lines.push(`Not represented: ${safePrint(l)}`);
+          return lines.join('\n');
+        },
+        !!o.json,
+      );
+    });
+
+  program
+    .command('report')
+    .description('Counts of what the stored graph holds, and what could not be resolved.')
+    .addOption(rootOption()).addOption(dbOption()).addOption(jsonOption())
+    .action(async (o: { root: string; db?: string; json?: boolean }) => {
+      const s = await withGraph(o, async (g, store) => summarize(g, await store.lastRun()));
+      emit(s, () => formatSummary(s), !!o.json);
+    });
+
+  try {
+    await program.parseAsync(argv, { from: 'user' });
+    return code;
+  } catch (err) {
+    if (err instanceof CommanderError) return err.exitCode === 0 ? 0 : 1;
+    io.err(`error: ${describe(err)}\n`);
+    return 1;
+  }
+}
+
+function describe(err: unknown): string {
+  if (err instanceof BuildError && err.problems.length > 0) {
+    const shown = err.problems.slice(0, 10).map((p) => `\n  ${safePrint(p.code)}: ${safePrint(p.message)}`);
+    return safePrint(err.message) + shown.join('');
+  }
+  if (err instanceof CliError || err instanceof BuildError || err instanceof ExportError || err instanceof AnalysisError || err instanceof StoreError) {
+    return safePrint(err.message);
+  }
+  // Anything else is unexpected; keep the message (paths may hold secrets, so redact) but never a stack trace.
+  return safePrint(redact(err instanceof Error ? err.message : String(err)));
+}
+
+// Run only when started as the program, not when imported by tests or the library.
+const entry = process.argv[1];
+if (entry && import.meta.url === pathToFileURL(realpathSync(entry)).href) {
+  runCli(process.argv.slice(2), { out: (s) => void process.stdout.write(s), err: (s) => void process.stderr.write(s), cwd: process.cwd() }).then(
+    (c) => {
+      process.exitCode = c;
+    },
+  );
+}
