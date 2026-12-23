@@ -82,6 +82,7 @@ After the first build, `kg update` re-reads only what changed. Every command acc
 | **Python** | files, classes, functions, methods, variables | `imports` (with `TYPE_CHECKING` kept apart), `extends`, `calls`, `contains` |
 | **Go** | files, structs as classes, interfaces, types, functions, methods, exported variables | `imports`, `extends` (struct embedding), `calls`, `contains` |
 | **Java** | files, classes (records and enums too), interfaces, methods | `imports`, `extends`, `implements`, `contains` |
+| **C#** | files, classes (structs, records and enums too), interfaces, methods | `imports` (`using`), `extends`, `implements`, `contains` |
 | **Markdown** | files and sections | `references` from links, wikilinks and inline code that names a path or identifier (identifier matches are heuristic), `contains` |
 | **JSON, YAML** | files, configuration properties, and the dependencies listed in `package.json` | `depends-on` for `package.json` dependency groups, `contains` |
 
@@ -89,7 +90,8 @@ Details worth knowing:
 
 - **Python** calls are heuristic (confidence 0.6), with local shadowing filtered out.
 - **Go** packages are found through `go.mod`. An import links the importing file to the files that declare the names it uses, and calls are linked across files of one package and across imported packages. Interfaces are satisfied implicitly in Go, so no `implements` edges are drawn rather than guessing them.
-- **Java** types are found through the `package` line, not the folder, so an import links to the file that declares the type wherever it lives. `import a.b.*` links to every file of that package at confidence 0.6. A base class that is not in the repo is left alone rather than reported as missing, because a name written without an import can come from the standard library. Calls, constructors and fields are not extracted yet.
+- **Java** types are found through the `package` line, not the folder, so an import links to the file that declares the type wherever it lives. `import a.b.*` links to the files of that package whose types the importer names, at confidence 0.6. An import of a type that is missing from a package the repo declares is reported as unresolved. A base class that is not in the repo is left alone rather than reported as missing, because a name written without an import can come from the standard library. Calls, constructors and fields are not extracted yet.
+- **C#** works like Java, with a namespace in place of a package. `using A.B;` links to the files of that namespace whose types the importer names, so a file that only calls extension methods from it gets no edge. A type that is missing from a namespace is never reported as unresolved, because a namespace can span packages. The first base in a base list is taken as the class unless its name looks like an interface (`IFoo`). One namespace is kept per file: the one of its first type. Calls, properties and fields are not extracted yet.
 - **Go build tags.** A name declared in several files of one package is treated as a set of build-tag alternatives: each gets an edge, at confidence 0.6, because the compiler picks one and the constraint is not evaluated. A file marked `//go:build ignore` is left out of its package.
 - Other languages are planned, not built.
 
@@ -354,7 +356,7 @@ scan  →  extract  →  resolve  →  validate  →  store  →  export / analy
 ```
 
 1. **Scan** walks the project, honours ignore files, skips the secret deny-list, and hashes content.
-2. **Extract** reads each changed file with a per-language extractor (the TypeScript compiler API; tree-sitter for Python, Go and Java) and produces entities and unresolved references with evidence.
+2. **Extract** reads each changed file with a per-language extractor (the TypeScript compiler API; tree-sitter for Python, Go, Java and C#) and produces entities and unresolved references with evidence.
 3. **Resolve** runs globally on every build, so a move or delete in one file corrects links in others. Imports, calls and inheritance are matched to entities; the rest is listed as unresolved with a reason.
 4. **Validate** checks structural rules before anything is written.
 5. **Store** keeps the graph in a SQLite file. `better-sqlite3` is used when it loads; otherwise the pure-JavaScript `sql.js` fallback runs with the same file format, atomic writes and a lock against concurrent writers.
@@ -362,9 +364,9 @@ scan  →  extract  →  resolve  →  validate  →  store  →  export / analy
 
 ## Project status
 
-The scan, extract, resolve, validate and store pipeline is built for TypeScript, JavaScript, Python, Go, Java, Markdown, JSON and YAML, along with incremental update, thirteen export formats, cycle, impact, neighbour, hub and layer analysis, search, the MCP server, and the optional document and model extraction. All of it is covered by automated tests that run on Linux and Windows with Node 20 and 22. Graph Studio, in the browser and as a Windows desktop app, builds and exports the same graph: both were run for the screenshots above and produced identical counts for the same folder.
+The scan, extract, resolve, validate and store pipeline is built for TypeScript, JavaScript, Python, Go, Java, C#, Markdown, JSON and YAML, along with incremental update, thirteen export formats, cycle, impact, neighbour, hub and layer analysis, search, the MCP server, and the optional document and model extraction. All of it is covered by automated tests that run on Linux and Windows with Node 20 and 22. Graph Studio, in the browser and as a Windows desktop app, builds and exports the same graph: both were run for the screenshots above and produced identical counts for the same folder.
 
-Verified against real repositories: Python on [click](https://github.com/pallets/click), Java on [gson](https://github.com/google/gson), Go on [cobra](https://github.com/spf13/cobra) and [gin](https://github.com/gin-gonic/gin), and the MCP server over stdio with the MCP SDK's own client.
+Verified against real repositories: Python on [click](https://github.com/pallets/click), Java on [gson](https://github.com/google/gson), C# on [serilog](https://github.com/serilog/serilog), Go on [cobra](https://github.com/spf13/cobra) and [gin](https://github.com/gin-gonic/gin), and the MCP server over stdio with the MCP SDK's own client.
 
 Not yet verified against the real applications: Neo4j, Obsidian, Gephi and TinkerPop import, and MCP clients other than the SDK's. The exports are checked by independent parsers in the tests, not by those applications. The desktop app is Windows only and its installer is not signed. Go support does not yet follow calls on values (`x.Method()`), `replace` directives or vendor directories.
 

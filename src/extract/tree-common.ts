@@ -21,6 +21,25 @@ export function countSyntaxErrors(root: TsNode): number {
   return n;
 }
 
+/**
+ * The capitalised names a file uses, outside its import and namespace lines, sorted. Java, C# and PHP link a namespace
+ * import to the files whose types the importer actually names, and this is the list to compare with.
+ */
+export function usedNames(root: TsNode, skip: ReadonlySet<string>): string[] {
+  const names = new Set<string>();
+  const stack: TsNode[] = [root];
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    if (skip.has(cur.type)) continue;
+    const parent = cur.parent;
+    // The name of a namespace is not a use of a type: `namespace Acme.Core` uses neither Acme nor Core.
+    if (parent && (parent.type === 'namespace_declaration' || parent.type === 'file_scoped_namespace_declaration') && parent.childForFieldName('name')?.id === cur.id) continue;
+    if ((cur.type === 'identifier' || cur.type === 'type_identifier' || cur.type === 'name') && /^[A-Z]/.test(cur.text)) names.add(cur.text);
+    for (const c of cur.children) if (c) stack.push(c);
+  }
+  return [...names].sort();
+}
+
 export interface DeclareOptions {
   visibility: NonNullable<Entity['visibility']>;
   /** Names an importer can ask for. Only top-level declarations carry them. */

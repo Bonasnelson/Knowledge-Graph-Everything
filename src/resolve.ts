@@ -430,7 +430,7 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
 
   function resolveNamespacedImport(ref: RawRef, path: string): void {
     const wildcard = ref.metadata.wildcard === true;
-    const target = nsIndex.classify(ref.targetText, wildcard);
+    const target = nsIndex.classify(ref.targetText, wildcard, path.endsWith('.java'));
     const m = importBindings.get(path) ?? new Map<string, NameBinding>();
     const local = typeof ref.metadata.name === 'string' ? ref.metadata.name : '';
     if (target.kind === 'type') {
@@ -439,8 +439,10 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
     } else if (target.kind === 'member') {
       addEdge(ref.type, ref.sourceId, entityId('file', target.path), CONFIDENCE.resolved, ref, { form: 'import' });
     } else if (target.kind === 'namespace') {
-      // A namespace is many files; the ones this file declares itself are not a dependency.
-      for (const f of target.files) if (f !== path) addEdge(ref.type, ref.sourceId, entityId('file', f), CONFIDENCE.heuristic, ref, { form: 'import' });
+      // A namespace is many files. Link the ones that declare a type this file uses by name; a file that declares itself is not a dependency.
+      const used = byId.get(entityId('file', path))?.metadata.usedNames;
+      const usedNames = new Set(Array.isArray(used) ? (used as string[]) : []);
+      for (const f of target.files) if (f !== path && [...(topLevel.get(f)?.keys() ?? [])].some((n) => usedNames.has(n))) addEdge(ref.type, ref.sourceId, entityId('file', f), CONFIDENCE.heuristic, ref, { form: 'import' });
       wildcardScopes.set(path, [...(wildcardScopes.get(path) ?? []), ref.targetText]);
     } else if (target.kind === 'missing') {
       addUnresolved(ref.type, ref, 'symbol-not-found');

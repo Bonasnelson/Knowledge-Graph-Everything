@@ -9,7 +9,9 @@ export function isTestPath(path: string): boolean {
     /(^|\/)(test_[^/]*|[^/]*_test|conftest)\.pyi?$/.test(path) ||
     /_test\.go$/.test(path) ||
     /(^|\/)src\/test\//.test(path) ||
-    /(Test|Tests|IT)\.java$/.test(path)
+    /(Test|Tests|IT)\.java$/.test(path) ||
+    /(Test|Tests)\.cs$/.test(path) ||
+    /(^|\/)[^/]*\.Tests?\//.test(path)
   );
 }
 

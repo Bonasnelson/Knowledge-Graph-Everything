@@ -51,7 +51,7 @@ export function createNamespaceIndex(files: readonly NsFile[]) {
     },
 
     /** What an import names. `wildcard` is `import a.b.*` and C# `using a.b;`; either way the text is a namespace. */
-    classify(text: string, wildcard: boolean): NsImport {
+    classify(text: string, wildcard: boolean, reportMissing = true): NsImport {
       if (wildcard) {
         const files = byNamespace.get(text) ?? [];
         return files.length > 0 ? { kind: 'namespace', files } : { kind: 'external', name: text };
@@ -62,7 +62,8 @@ export function createNamespaceIndex(files: readonly NsFile[]) {
       if (reached !== undefined) return { kind: 'member', path: reached.path };
       const namespace = lastDot(text) < 0 ? '' : text.slice(0, lastDot(text));
       // The namespace is ours but the type is not there: a typo, a generated file, or a type that was deleted.
-      if (byNamespace.has(namespace) && namespace !== '') return { kind: 'missing', namespace };
+      // Only where a namespace belongs to one project. C# and PHP namespaces span packages, so a type we lack may live in a dependency.
+      if (reportMissing && byNamespace.has(namespace) && namespace !== '') return { kind: 'missing', namespace };
       return { kind: 'external', name: namespace === '' ? text : namespace };
     },
   };

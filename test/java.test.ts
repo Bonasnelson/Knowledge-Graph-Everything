@@ -94,6 +94,11 @@ describe('java extractor', () => {
     ]);
   });
 
+  it('lists the capitalised names a file uses, leaving out its package and import lines', () => {
+    const o = extractJava(file('U.java', 'package a.Pkg;\nimport x.Imported;\nclass Z extends W { Q q; void f() { R.go(); lower(); } }\n'));
+    expect(o.entities[0]!.metadata.usedNames).toEqual(['Q', 'R', 'W', 'Z']);
+  });
+
   it('counts syntax errors and keeps going', () => {
     const broken = extractJava(file('B.java', 'public class B { void ( }\n'));
     expect(Number(broken.entities[0]!.metadata.syntaxErrors)).toBeGreaterThan(0);
@@ -137,20 +142,15 @@ describe('java resolution', () => {
     expect(e.confidence).toBe(1);
   });
 
-  it('links a wildcard import to every file of the namespace with lower confidence, never to itself', () => {
+  it('links a wildcard import to the files whose types the importer names, at lower confidence, never to itself', () => {
     const g = build({
       'a/A.java': A,
       'a/B.java': 'package a;\n\npublic class B {}\n',
-      'm/Main.java': 'package m;\nimport a.*;\nclass Main {}\n',
-      'a/C.java': 'package a;\nimport a.*;\nclass C {}\n',
+      'a/Unused.java': 'package a;\n\npublic class Unused {}\n',
+      'm/Main.java': 'package m;\nimport a.*;\nclass Main { A x; void f() { B.go(); } }\n',
+      'a/C.java': 'package a;\nimport a.*;\nclass C { A a; C other; }\n',
     });
-    expect(edges(g, 'imports')).toEqual([
-      'file:a/C.java -> file:a/A.java',
-      'file:a/C.java -> file:a/B.java',
-      'file:m/Main.java -> file:a/A.java',
-      'file:m/Main.java -> file:a/B.java',
-      'file:m/Main.java -> file:a/C.java',
-    ]);
+    expect(edges(g, 'imports')).toEqual(['file:a/C.java -> file:a/A.java', 'file:m/Main.java -> file:a/A.java', 'file:m/Main.java -> file:a/B.java']);
     expect(g.relationships.filter((r) => r.relationship_type === 'imports').every((r) => r.confidence === 0.6)).toBe(true);
   });
 

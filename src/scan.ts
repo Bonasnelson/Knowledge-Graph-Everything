@@ -82,6 +82,7 @@ const LANGUAGES: Record<string, string> = {
   py: 'python', pyi: 'python',
   go: 'go',
   java: 'java',
+  cs: 'csharp',
 };
 
 const MATCH_OPTS = { dot: true } as const;

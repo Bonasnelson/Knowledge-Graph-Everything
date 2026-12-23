@@ -3,7 +3,7 @@ import { evidenceSnippet } from '../redact.js';
 import type { Extraction, RawRef } from '../contracts.js';
 import type { ScanFile } from '../scan.js';
 import { makeFileEntity, cmp } from './common.js';
-import { byLine, countSyntaxErrors, createDeclarer, named, row } from './tree-common.js';
+import { byLine, countSyntaxErrors, createDeclarer, usedNames, named, row } from './tree-common.js';
 
 let parser: TsParser | undefined;
 
@@ -60,6 +60,7 @@ export function extractJava(file: ScanFile): Extraction {
     const pkg = named(root).find((c) => c.type === 'package_declaration');
     const namespace = pkg ? named(pkg).find((c) => c.type === 'scoped_identifier' || c.type === 'identifier')?.text : undefined;
     if (namespace !== undefined) fileEntity.metadata.namespace = namespace;
+    fileEntity.metadata.usedNames = usedNames(root, new Set(['package_declaration', 'import_declaration']));
 
     for (const imp of named(root).filter((c) => c.type === 'import_declaration')) {
       const target = named(imp).find((c) => c.type === 'scoped_identifier' || c.type === 'identifier');
