@@ -13,6 +13,6 @@ describe('extractFile', () => {
   });
 
   it('reports an unknown language instead of guessing', () => {
-    expect(extractFile(f('a.rs', 'rust', '')).error).toMatch(/no extractor/);
+    expect(extractFile(f('a.zig', 'zig', '')).error).toMatch(/no extractor/);
   });
 });

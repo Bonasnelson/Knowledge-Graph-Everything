@@ -84,6 +84,7 @@ const LANGUAGES: Record<string, string> = {
   java: 'java',
   cs: 'csharp',
   php: 'php',
+  rs: 'rust',
 };
 
 const MATCH_OPTS = { dot: true } as const;
@@ -92,6 +93,7 @@ const MAX_GITIGNORE_BYTES = 1_000_000;
 
 function languageOf(name: string): string | undefined {
   if (name === 'go.mod') return 'gomod';
+  if (name === 'Cargo.toml') return 'cargo';
   const dot = name.lastIndexOf('.');
   return dot <= 0 ? undefined : LANGUAGES[name.slice(dot + 1).toLowerCase()];
 }

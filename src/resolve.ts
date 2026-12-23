@@ -7,6 +7,7 @@ import { dirId, entityId, externalId, normalizePath, parseEntityId, projectId, r
 import { safePrint } from './redact.js';
 import { createGoIndex, isGoPath, isGoTestPath, parseGoMod } from './resolve-go.js';
 import { createNamespaceIndex, isBuiltinNamespace, isNamespacedPath } from './resolve-namespaced.js';
+import { createRustIndex, isBuiltinCrate, isRustPath, parseCargoName, type RustCrate } from './resolve-rust.js';
 import { createPythonIndex, PYTHON_BUILTIN_CLASSES, type PyTarget } from './resolve-python.js';
 import { CONFIDENCE, GLOBAL_KINDS, REL_WEIGHTS, type Entity, type EntityKind, type RelType, type Relationship, type Unresolved } from './schema.js';
 
@@ -40,6 +41,8 @@ export interface ResolverConfig {
   workspaces: { name: string; dir: string }[];
   /** Each scanned go.mod: where it lives and the module path it declares. Absent when the repo has none. */
   goModules?: { dir: string; module: string }[];
+  /** Each scanned Cargo.toml: where it lives and the crate name it gives (none for a workspace root). Absent when the repo has none. */
+  cargoCrates?: RustCrate[];
 }
 
 const LENIENT_OPTIONS: ts.CompilerOptions = {
@@ -139,7 +142,13 @@ export function deriveResolverConfig(files: readonly { path: string; content: st
     options.paths = paths;
     if (options.pathsBasePath === undefined && options.baseUrl === undefined) options.pathsBasePath = ROOT;
   }
-  return { options: options as Record<string, unknown>, packageJsons, workspaces, ...(goModules.length > 0 ? { goModules } : {}) };
+  const cargoCrates: RustCrate[] = [];
+  for (const [path, content] of [...text].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
+    if (path.slice(path.lastIndexOf('/') + 1) !== 'Cargo.toml') continue;
+    const name = parseCargoName(content);
+    cargoCrates.push({ dir: dirOf(path), ...(name !== undefined ? { name } : {}) });
+  }
+  return { options: options as Record<string, unknown>, packageJsons, workspaces, ...(goModules.length > 0 ? { goModules } : {}), ...(cargoCrates.length > 0 ? { cargoCrates } : {}) };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -453,6 +462,45 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
     if (m.size > 0) importBindings.set(path, m);
   }
 
+  // Rust: a `use` path names a module file by its place in the crate. `rustUses` remembers what each local name stands for, `rustGlobs` the modules a file pulled in whole.
+  const rustIndex = createRustIndex([...filePaths].filter(isRustPath), config.cargoCrates ?? []);
+  const rustUses = new Map<string, Map<string, { path: string[]; inline: string[] }>>();
+  const rustGlobs = new Map<string, string[]>();
+
+  function resolveRustImport(ref: RawRef, path: string): void {
+    const inline = Array.isArray(ref.metadata.inline) ? (ref.metadata.inline as string[]) : [];
+    const local = typeof ref.metadata.name === 'string' ? ref.metadata.name : '';
+    // `mod x;` and `pub use` only declare or forward a module, so they are references: as imports, a parent and its children would always form a cycle.
+    const kind = ref.metadata.form === 'mod' || ref.metadata.reexport === true ? 'references' : ref.type;
+    const link = (target: string, confidence: number): void => {
+      if (target !== path) addEdge(kind, ref.sourceId, entityId('file', target), confidence, ref, { form: 'import' });
+    };
+    if (ref.metadata.form === 'mod') {
+      const child = rustIndex.child(path, inline, ref.targetText);
+      if (child === undefined) addUnresolved(ref.type, ref, 'module-not-found');
+      else link(child, CONFIDENCE.resolved);
+      return;
+    }
+    const segments = ref.targetText.split('::');
+    const wildcard = ref.metadata.wildcard === true;
+    const target = rustIndex.locate(path, inline, segments);
+    if (target.kind === 'found') {
+      // An item we cannot see in that file may be a re-export, an inline module or a macro: the module is still the best guess.
+      const known = target.item === undefined || topLevel.get(target.path)?.has(target.item) === true;
+      link(target.path, known ? CONFIDENCE.resolved : CONFIDENCE.heuristic);
+      if (wildcard && target.item === undefined) rustGlobs.set(path, [...(rustGlobs.get(path) ?? []), target.path]);
+    } else if (target.kind === 'external') {
+      // A first segment that names one of this file's own types is an enum or an alias, not a crate.
+      if (topLevel.get(path)?.has(target.name)) return;
+      addEdge(ref.type, ref.sourceId, externalEntity(target.name, isBuiltinCrate(target.name), ref), CONFIDENCE.resolved, ref, { form: 'import' });
+    }
+    if (!wildcard && local !== '') {
+      const m = rustUses.get(path) ?? new Map<string, { path: string[]; inline: string[] }>();
+      if (!m.has(local)) m.set(local, { path: segments, inline });
+      rustUses.set(path, m);
+    }
+  }
+
   function resolveGoImport(ref: RawRef, path: string): void {
     const target = goIndex.resolve(ref.targetText);
     if (target.kind === 'unresolved') {
@@ -544,6 +592,10 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
     }
     if (isNamespacedPath(src.file_path)) {
       resolveNamespacedImport(ref, src.file_path);
+      continue;
+    }
+    if (isRustPath(src.file_path)) {
+      resolveRustImport(ref, src.file_path);
       continue;
     }
     const res = resolveModule(ref.targetText, src.file_path);
@@ -704,6 +756,21 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
       const id = exportsOf(b.path).get(b.imported);
       const e = id ? byId.get(id) : undefined;
       return e ? descend(e, rest) : { kind: 'unresolved', reason: 'symbol-not-found' };
+    }
+    if (isRustPath(file)) {
+      // A name written here is one of this file's imports, a name a glob brought in, or a path from the crate root; anything else (`Clone`, `Display`, std) is not ours to find.
+      const use = rustUses.get(file)?.get(head);
+      const segs = use ? [...use.path, ...rest] : [head, ...rest];
+      const where = rustIndex.locate(file, use?.inline ?? [], segs);
+      if (where.kind === 'found' && where.item !== undefined) {
+        const e = topLevel.get(where.path)?.get(where.item);
+        if (e) return descend(e, where.rest);
+      }
+      for (const f of rustGlobs.get(file) ?? []) {
+        const e = topLevel.get(f)?.get(head);
+        if (e) return descend(e, rest);
+      }
+      return { kind: 'dropped', why: 'global' };
     }
     if (isNamespacedPath(file)) {
       // Names a file sees without an import: its own namespace, then the namespaces it pulled in whole.

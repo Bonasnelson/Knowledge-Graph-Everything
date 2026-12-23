@@ -3,6 +3,7 @@ import type { Parser as TsParser } from '@vscode/tree-sitter-wasm';
 import { setCSharpParser } from './csharp.js';
 import { setJavaParser } from './java.js';
 import { setPhpParser } from './php.js';
+import { setRustParser } from './rust.js';
 
 // The package is CommonJS and its typings are an ES module, so load it through require and keep the types.
 const require = createRequire(import.meta.url);
@@ -31,4 +32,5 @@ function load(grammar: string, give: (p: TsParser) => void): Promise<void> {
 
 export const initJava = (): Promise<void> => load('java', setJavaParser);
 export const initPhp = (): Promise<void> => load('php', setPhpParser);
+export const initRust = (): Promise<void> => load('rust', setRustParser);
 export const initCSharp = (): Promise<void> => load('c-sharp', setCSharpParser);

@@ -123,12 +123,12 @@ describe('scan', () => {
   });
 
   it('reports unsupported files without reading them', async () => {
-    await put('main.rs', 'fn main() {}\n');
+    await put('main.zig', 'fn main() {}\n');
     await put('a.ts', 'export {};\n');
     const opened: string[] = [];
     const r = await run({}, { onOpen: (p: string) => opened.push(p) });
     expect(opened).toEqual(['a.ts']);
-    expect(r.skipped).toContainEqual({ path: 'main.rs', reason: 'unsupported' });
+    expect(r.skipped).toContainEqual({ path: 'main.zig', reason: 'unsupported' });
   });
 
   it('reads Go sources and go.mod, and nothing else named like them', async () => {

@@ -5,6 +5,7 @@ import { extractGo } from './go.js';
 import { extractCSharp } from './csharp.js';
 import { extractJava } from './java.js';
 import { extractPhp } from './php.js';
+import { extractRust } from './rust.js';
 import { extractJson } from './json.js';
 import { extractMarkdown } from './markdown.js';
 import { extractPython } from './python.js';
@@ -37,6 +38,9 @@ export function extractFile(file: ScanFile, options: ExtractOptions = {}): Extra
       return extractPhp(file);
     case 'csharp':
       return extractCSharp(file);
+    case 'rust':
+      return extractRust(file);
+    case 'cargo':
     case 'gomod':
       return { entities: [makeFileEntity(file)], refs: [] };
     case 'markdown':
