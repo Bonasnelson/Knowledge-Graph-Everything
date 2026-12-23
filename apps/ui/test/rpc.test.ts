@@ -51,6 +51,22 @@ describe('worker messages', () => {
     close();
   });
 
+  it('opens a saved graph and compares it with another across the port', async () => {
+    const { backend, close } = pair();
+    const code = (path: string, text: string) => ({ path, size: text.length, blob: new Blob([text]) });
+    await backend.load({ files: [code('a.ts', "import { b } from './b';\nexport const a = () => b();\n"), code('b.ts', 'export const b = () => 1;\n')], project: 'code' });
+    const z = await backend.exportZip('json');
+    const saved = { path: z.name, size: z.bytes.length, blob: new Blob([new Uint8Array(z.bytes)]) };
+    await backend.load({ files: [code('a.ts', 'export const a = 1;\n')], project: 'code' });
+    const changes = await backend.compare(saved);
+    expect(changes.entities.filter((e) => e.kind === 'file').map((e) => `${e.change} ${e.name}`)).toEqual(['removed b.ts']);
+    expect(changes.view.nodes.some((n) => n.change === 'removed')).toBe(true);
+    const opened = await backend.openGraph(saved);
+    expect(opened.summary.saved).toBe(true);
+    await expect(backend.openGraph({ path: 'x.json', size: 2, blob: new Blob(['{}']) })).rejects.toThrow(/kg export json/);
+    close();
+  });
+
   it('hands over export bytes as a zip', async () => {
     const { backend, close } = pair();
     await backend.load({ files, project: 'Study' });

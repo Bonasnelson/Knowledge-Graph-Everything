@@ -200,3 +200,90 @@ describe('Service: groups, unused code and paths', () => {
     await expect(s.path(a, 'nope')).rejects.toThrow(/not in the graph/);
   });
 });
+
+// A saved graph: open one, and compare it with the graph that is open.
+const codeFile = (path: string, text: string): PickedFile => picked(path, text);
+const V1 = [codeFile('a.ts', "import { b } from './b';\nexport const a = () => b();\n"), codeFile('b.ts', "import { c } from './c';\nexport const b = () => c();\n"), codeFile('c.ts', 'export const c = () => 1;\n')];
+// c.ts is gone, d.ts is new, and b.ts now imports it.
+const V2 = [V1[0]!, codeFile('b.ts', "import { d } from './d';\nexport const b = () => d();\n"), codeFile('d.ts', 'export const d = () => 2;\n')];
+// a.ts and b.ts now import each other.
+const V3 = [codeFile('a.ts', "import { b } from './b';\nexport const a = () => b();\n"), codeFile('b.ts', "import { a } from './a';\nexport const b = () => a();\n")];
+
+const savedJson = async (files: PickedFile[], project: string): Promise<PickedFile> => {
+  const s = service();
+  await s.load({ files, project });
+  const z = await s.exportZip('json');
+  return { path: z.name, size: z.bytes.length, blob: new Blob([new Uint8Array(z.bytes)]) };
+};
+const bad = (text: string): PickedFile => picked('graph.json', text);
+
+describe('Service saved graphs', () => {
+  it('opens a graph the app exported, with the same counts, and can search and export it', async () => {
+    const built = service();
+    const first = await built.load({ files: V1, project: 'Code' });
+    const s = service();
+    const opened = await s.openGraph(await savedJson(V1, 'Code'));
+    expect(opened.summary.entities).toBe(first.summary.entities);
+    expect(opened.summary.relationships).toBe(first.summary.relationships);
+    expect(opened.summary.saved).toBe(true);
+    expect((await s.search('c.ts')).map((h) => h.name)).toContain('c.ts');
+    expect((await s.exportZip('json')).bytes[0]).toBe(0x50);
+  });
+
+  it('keeps the open graph when a file cannot be opened, and says why', async () => {
+    const s = service();
+    const before = await s.load({ files: V1, project: 'Code' });
+    await expect(s.openGraph(bad('not json'))).rejects.toThrow(/not valid JSON/);
+    await expect(s.openGraph(bad('{"format":"kg-json","schemaVersion":9,"entities":[],"relationships":[],"unresolved":[]}'))).rejects.toThrow(/schema version 9/);
+    expect((await s.search('c.ts')).length).toBeGreaterThan(0);
+    expect((await s.exportZip('json')).bytes.length).toBeGreaterThan(0);
+    expect(before.summary.entities).toBeGreaterThan(0);
+  });
+
+  it('will not hand a graph opened from a file to the model, which would empty it', async () => {
+    const s = service();
+    await s.openGraph(await savedJson(V1, 'Code'));
+    await expect(s.runModel({ apiKey: KEY })).rejects.toThrow(/opened from a file/);
+    expect((await s.search('c.ts')).length).toBeGreaterThan(0);
+  });
+
+  it('shows what changed between an earlier graph and the open one', async () => {
+    const s = service();
+    await s.load({ files: V2, project: 'Code' });
+    const c = await s.compare(await savedJson(V1, 'Code'));
+    expect(c.same).toBe(false);
+    expect(c.entities.filter((e) => e.change === 'added' && e.kind === 'file').map((e) => e.name)).toEqual(['d.ts']);
+    expect(c.entities.filter((e) => e.change === 'removed' && e.kind === 'file').map((e) => e.name)).toEqual(['c.ts']);
+    expect(c.links.map((l) => `${l.change} ${l.fromName}>${l.toName}`)).toEqual(expect.arrayContaining(['added b.ts>d.ts', 'removed b.ts>c.ts']));
+    expect(c.counts.entitiesAdded).toBe(c.entities.filter((e) => e.change === 'added').length);
+    expect(c.counts.cyclesAdded).toBe(0);
+    const removed = c.view.nodes.find((n) => n.label === 'c.ts');
+    expect(removed?.change).toBe('removed');
+  });
+
+  it('names a cycle that appeared', async () => {
+    const s = service();
+    await s.load({ files: V3, project: 'Code' });
+    const c = await s.compare(await savedJson(V1, 'Code'));
+    expect(c.counts.cyclesAdded).toBe(1);
+    expect(c.cycles[0]).toMatchObject({ change: 'added', names: ['a.ts', 'b.ts', 'a.ts'] });
+  });
+
+  it('says there is no change when a graph is compared with itself', async () => {
+    const s = service();
+    await s.load({ files: V1, project: 'Code' });
+    const c = await s.compare(await savedJson(V1, 'Code'));
+    expect(c.same).toBe(true);
+    expect(c.counts).toEqual({ entitiesAdded: 0, entitiesRemoved: 0, linksAdded: 0, linksRemoved: 0, cyclesAdded: 0, cyclesRemoved: 0 });
+    expect(c.view.nodes).toEqual([]);
+  });
+
+  it('refuses to compare before there is a graph, and leaves the graph alone when the file is bad', async () => {
+    await expect(service().compare(await savedJson(V1, 'Code'))).rejects.toThrow(/Open or build a graph first/);
+    const s = service();
+    const before = await s.load({ files: V1, project: 'Code' });
+    await expect(s.compare(bad('{}'))).rejects.toThrow(/kg export json/);
+    expect((await s.exportZip('json')).bytes.length).toBeGreaterThan(0);
+    expect(before.summary.entities).toBeGreaterThan(0);
+  });
+});

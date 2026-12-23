@@ -2,6 +2,7 @@ import {
   analyze,
   AnalysisError,
   communities,
+  diffGraphs,
   searchGraph,
   shortestPath,
   unusedCandidates,
@@ -12,18 +13,25 @@ import {
   type ScanFile,
 } from '../../../../src/core/index.js';
 import { buildFromScanFiles, collectFiles } from '../lib/build.js';
+import { buildDiffView } from '../lib/diffview.js';
 import { exportZip } from '../lib/export.js';
+import { parseGraphFile } from '../lib/graphfile.js';
 import type { InputFile, SkippedInput } from '../lib/input.js';
 import { documentsOf, estimateOnDevice, planModel, runModel } from '../lib/llm.js';
 import { buildView } from '../lib/view.js';
 import type {
   Backend,
+  ChangeRow,
+  ChangesResult,
+  CycleChangeRow,
   EntityDetail,
   ExportFile,
   GroupsResult,
   Handlers,
   LoadRequest,
+  LinkChangeRow,
   LoadResult,
+  PickedFile,
   ModelOffer,
   ModelOutcome,
   PathResult,
@@ -45,6 +53,10 @@ export interface ServiceDeps {
 
 const MAX_NEIGHBOURS = 60;
 const MAX_LIST = 100;
+const MAX_CHANGES = 200;
+
+/** A file's name without the extension of the export that made it, for naming a graph. */
+const stemOf = (path: string): string => path.replace(/^.*[\\/]/, '').replace(/(-json)?\.(json|zip)$/i, '') || 'graph';
 
 async function defaultClient(options: { apiKey?: string; model?: string }): Promise<LlmClient> {
   const { createAnthropicClient } = await import('../../../../src/llm/anthropic.js');
@@ -57,6 +69,7 @@ export class Service implements Backend {
   private project = 'graph';
   private skipped: SkippedInput[] = [];
   private notes: string[] = [];
+  private saved = false;
   private plan: LlmPlan | undefined;
   private byId = new Map<string, Graph['entities'][number]>();
 
@@ -64,7 +77,13 @@ export class Service implements Backend {
 
   private result(): LoadResult {
     return {
-      summary: { project: this.project, entities: this.graph.entities.length, relationships: this.graph.relationships.length, unresolved: this.graph.unresolved.length },
+      summary: {
+        project: this.project,
+        entities: this.graph.entities.length,
+        relationships: this.graph.relationships.length,
+        unresolved: this.graph.unresolved.length,
+        ...(this.saved ? { saved: true } : {}),
+      },
       view: buildView(this.graph),
       skipped: this.skipped,
       notes: this.notes,
@@ -96,6 +115,7 @@ export class Service implements Backend {
     this.files = read.files;
     this.skipped = read.skipped;
     this.notes = read.notes;
+    this.saved = false;
     this.plan = undefined;
     this.rebuild();
     handlers.onProgress?.({ stage: 'building', done: 1, total: 1 });
@@ -111,6 +131,8 @@ export class Service implements Backend {
   }
 
   async runModel(options: { apiKey?: string; model?: string }, handlers: Handlers = {}): Promise<ModelOutcome> {
+    // A rebuild starts from the documents; a graph opened from a file has none, so the model would empty it.
+    if (this.saved) throw new Error('This graph was opened from a file, so there are no documents for a model to read.');
     const plan = this.plan ?? planModel(this.files);
     const client = await (this.deps.makeClient ?? defaultClient)(options);
     const run = await runModel(this.files, plan, client, {
@@ -217,6 +239,65 @@ export class Service implements Backend {
       return r;
     });
     return { found: true, steps, ids, confidence: found.confidence };
+  }
+
+  private async bytesOf(file: PickedFile): Promise<Uint8Array> {
+    if (file.blob !== undefined) return new Uint8Array(await file.blob.arrayBuffer());
+    if (this.deps.readNative === undefined) throw new Error('No way to read this file.');
+    return this.deps.readNative(file.path);
+  }
+
+  async openGraph(file: PickedFile): Promise<LoadResult> {
+    // Parsed first, so a bad file leaves the graph that is open untouched.
+    const graph = parseGraphFile(await this.bytesOf(file));
+    this.graph = graph;
+    this.byId = new Map(graph.entities.map((e) => [e.id, e]));
+    this.project = graph.entities.find((e) => e.kind === 'project')?.name ?? stemOf(file.path);
+    this.files = [];
+    this.skipped = [];
+    this.notes = [];
+    this.plan = undefined;
+    this.saved = true;
+    return this.result();
+  }
+
+  async compare(file: PickedFile): Promise<ChangesResult> {
+    if (this.graph.entities.length === 0) throw new Error('Open or build a graph first; the comparison is made against it.');
+    const base = parseGraphFile(await this.bytesOf(file));
+    const diff = diffGraphs(base, this.graph);
+    const baseById = new Map(base.entities.map((e) => [e.id, e]));
+    const name = (id: string) => this.byId.get(id)?.name ?? baseById.get(id)?.name ?? id;
+
+    const entities: ChangeRow[] = [
+      ...diff.entities.added.map((e) => ({ id: e.id, name: name(e.id), kind: e.kind, change: 'added' as const })),
+      ...diff.entities.removed.map((e) => ({ id: e.id, name: name(e.id), kind: e.kind, change: 'removed' as const })),
+    ];
+    const link = (change: 'added' | 'removed') => (r: (typeof diff.relationships.added)[number]): LinkChangeRow => {
+      const row: LinkChangeRow = { change, from: r.from, fromName: name(r.from), to: r.to, toName: name(r.to), type: r.type };
+      if (r.line !== undefined) row.line = r.line;
+      return row;
+    };
+    const links = [...diff.relationships.added.map(link('added')), ...diff.relationships.removed.map(link('removed'))];
+    const cycle = (change: 'added' | 'removed') => (c: (typeof diff.cycles.added)[number]): CycleChangeRow => ({ change, ids: c.path, names: c.path.map(name) });
+    const cycles = [...diff.cycles.added.map(cycle('added')), ...diff.cycles.removed.map(cycle('removed'))];
+
+    const counts = {
+      entitiesAdded: diff.entities.added.length,
+      entitiesRemoved: diff.entities.removed.length,
+      linksAdded: diff.relationships.added.length,
+      linksRemoved: diff.relationships.removed.length,
+      cyclesAdded: diff.cycles.added.length,
+      cyclesRemoved: diff.cycles.removed.length,
+    };
+    return {
+      baseName: stemOf(file.path),
+      counts,
+      same: Object.values(counts).every((n) => n === 0),
+      entities: entities.slice(0, MAX_CHANGES),
+      links: links.slice(0, MAX_CHANGES),
+      cycles: cycles.slice(0, MAX_CHANGES),
+      view: buildDiffView(base, this.graph, diff),
+    };
   }
 
   async exportZip(format: string): Promise<ExportFile> {

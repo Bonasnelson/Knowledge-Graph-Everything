@@ -36,6 +36,8 @@ export interface Summary {
   entities: number;
   relationships: number;
   unresolved: number;
+  /** True when the graph was opened from a saved file, so there are no documents behind it. */
+  saved?: boolean;
 }
 export interface LoadResult {
   summary: Summary;
@@ -138,6 +140,49 @@ export interface PathStepRow {
   evidence?: string;
 }
 export type PathResult = { found: false } | { found: true; steps: PathStepRow[]; ids: string[]; confidence: number };
+/** One item that is new or gone in a comparison. */
+export interface ChangeRow {
+  id: string;
+  name: string;
+  kind: string;
+  change: 'added' | 'removed';
+}
+export interface LinkChangeRow {
+  change: 'added' | 'removed';
+  from: string;
+  fromName: string;
+  to: string;
+  toName: string;
+  type: string;
+  line?: number;
+}
+export interface CycleChangeRow {
+  change: 'added' | 'removed';
+  /** Names along the cycle, first repeated at the end. */
+  names: string[];
+  ids: string[];
+}
+export interface ChangeCounts {
+  entitiesAdded: number;
+  entitiesRemoved: number;
+  linksAdded: number;
+  linksRemoved: number;
+  cyclesAdded: number;
+  cyclesRemoved: number;
+}
+export interface ChangesResult {
+  /** Name of the earlier graph, from its file. */
+  baseName: string;
+  counts: ChangeCounts;
+  /** True when nothing structural differs. */
+  same: boolean;
+  /** The lists are cut at a fixed length; `counts` always covers everything. */
+  entities: ChangeRow[];
+  links: LinkChangeRow[];
+  cycles: CycleChangeRow[];
+  /** The picture of the changed items only; it has its own ids, so it is not the open graph's view. */
+  view: View;
+}
 export interface ExportFile {
   name: string;
   bytes: Uint8Array;
@@ -157,6 +202,10 @@ export interface Backend {
   groups(): Promise<GroupsResult>;
   unused(): Promise<UnusedResult>;
   path(from: string, to: string): Promise<PathResult>;
+  /** Open a saved graph (`kg export json`, or the zip this app exports) as the current graph. */
+  openGraph(file: PickedFile): Promise<LoadResult>;
+  /** Compare the current graph with an earlier saved one. The current graph is not changed. */
+  compare(file: PickedFile): Promise<ChangesResult>;
   exportZip(format: string): Promise<ExportFile>;
 }
 

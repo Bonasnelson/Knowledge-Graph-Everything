@@ -42,12 +42,16 @@ export interface ViewNode {
   color: string;
   size: number;
   degree: number;
+  /** Set only in a comparison: whether the item is new, gone, or unchanged context. */
+  change?: 'added' | 'removed' | 'context';
 }
 export interface ViewEdge {
   id: string;
   source: string;
   target: string;
   type: string;
+  /** Set only in a comparison. */
+  change?: 'added' | 'removed';
 }
 export interface View {
   nodes: ViewNode[];
