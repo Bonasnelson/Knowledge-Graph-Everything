@@ -184,9 +184,9 @@ kg diff base.db --markdown --fail-on cycles,layers
 | `turtle`, `jsonld` | RDF | Semantic-web tooling |
 | `graphson` | TinkerPop JSON | Gremlin-compatible databases |
 | `dot`, `mermaid` | Dependency diagrams | Graphviz, Markdown documentation |
-| `html` | One page with the graph inside: search, pan, zoom, click for what a file depends on. No network, no install; capped at 2,500 nodes | Sharing a graph with someone who has nothing installed |
+| `html` | One page with the graph inside: search, pan, zoom, click for what a file depends on. Files are coloured and shaped by dependency group, and a red ring marks a cycle. No network, no install; capped at 2,500 nodes | Sharing a graph with someone who has nothing installed |
 
-Exports are written through a temporary file into a folder with a `.kg-export` manifest. Only files recorded there are ever replaced or deleted, and only if you have not edited them. `--safe-csv` prefixes CSV cells that a spreadsheet would read as formulas. Each adapter reports what its format could not represent.
+`kg export html --history` also reads the last 1,000 commits (`--commits <n>`) and draws the files that change most where much depends on them larger, with a "Riskiest files" list; it needs a git repository, and shows counts only, never author names. Exports are written through a temporary file into a folder with a `.kg-export` manifest. Only files recorded there are ever replaced or deleted, and only if you have not edited them. `--safe-csv` prefixes CSV cells that a spreadsheet would read as formulas. Each adapter reports what its format could not represent.
 
 ## Architecture rules
 

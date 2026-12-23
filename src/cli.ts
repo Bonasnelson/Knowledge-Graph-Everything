@@ -406,8 +406,12 @@ export async function runCli(argv: string[], io: Io): Promise<number> {
     .requiredOption('--out <dir>', 'folder to write into')
     .option('--force', 'write into a non-empty folder that has no export manifest; files that are not ours are still left alone')
     .option('--safe-csv', 'prefix CSV text cells that spreadsheets would read as formulas')
-    .action(async (format: string, o: { root: string; db?: string; json?: boolean; out: string; force?: boolean; safeCsv?: boolean }) => {
-      const result = await withGraph(o, (g) => exportGraph(g, format, resolve(io.cwd, o.out), { force: o.force, safeCsv: o.safeCsv }));
+    .option('--history', 'html only: read the git history and size the files that change most where much depends on them')
+    .addOption(new Option('--commits <n>', 'with --history: how many recent commits to read').argParser(positiveInt('--commits')).default(1000))
+    .action(async (format: string, o: { root: string; db?: string; json?: boolean; out: string; force?: boolean; safeCsv?: boolean; history?: boolean; commits: number }) => {
+      if (o.history && format !== 'html') throw new CliError('--history works with the html format only.');
+      const history = o.history ? await commitHistory(resolve(io.cwd, o.root), { max: o.commits }) : undefined;
+      const result = await withGraph(o, (g) => exportGraph(g, format, resolve(io.cwd, o.out), { force: o.force, safeCsv: o.safeCsv, ...(history ? { history } : {}) }));
       emit(
         result,
         () => {

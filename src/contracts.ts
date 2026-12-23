@@ -114,6 +114,11 @@ export interface ExportOptions {
   safeCsv?: boolean;
   /** Write into a non-empty folder that has no kg manifest. Files that are not ours are still never touched. */
   force?: boolean;
+  /**
+   * Commits to read hotspots from; only the HTML export uses it. Without it the page says nothing about change history.
+   * Author names are only counted by the analysis and never written to the output.
+   */
+  history?: readonly { author: string; files: string[] }[];
 }
 
 /** Where an export goes when it is not a folder: files are collected here and the caller decides what to do with them. */

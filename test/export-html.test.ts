@@ -38,7 +38,14 @@ async function render(g: Graph): Promise<{ html: string; losses: string[]; files
 }
 
 /** The graph data the page embeds, read back the way the page reads it. */
-function data(html: string): { version: number; nodes: Record<string, unknown>[]; edges: number[][]; omitted: number } {
+function data(html: string): {
+  version: number;
+  nodes: Record<string, unknown>[];
+  edges: number[][];
+  omitted: number;
+  groups: { name: string; size: number }[];
+  history?: { commits: number; skipped: number };
+} {
   const m = /<script id="kg-data" type="application\/json">([\s\S]*?)<\/script>/.exec(html);
   expect(m).not.toBeNull();
   return JSON.parse(m![1]!);
@@ -62,11 +69,13 @@ describe('html export: the data', () => {
       version: 1,
       omitted: 0,
       nodes: [
-        { id: 'external-module:zod', label: 'zod', external: true, inCycle: false },
-        { id: 'file:a.ts', label: 'a.ts', external: false, inCycle: true },
-        { id: 'file:b.ts', label: 'b.ts', external: false, inCycle: true },
-        { id: 'file:c.ts', label: 'c.ts', external: false, inCycle: false },
+        { id: 'external-module:zod', label: 'zod', external: true, inCycle: false, group: -1 },
+        { id: 'file:a.ts', label: 'a.ts', external: false, inCycle: true, group: 0 },
+        { id: 'file:b.ts', label: 'b.ts', external: false, inCycle: true, group: 0 },
+        { id: 'file:c.ts', label: 'c.ts', external: false, inCycle: false, group: 0 },
       ],
+      // Three files in a chain with one tie each way: splitting them scores worse than keeping them together.
+      groups: [{ name: '(root)', size: 3 }],
       edges: [
         [1, 2, 0],
         [2, 1, 0],
@@ -84,7 +93,7 @@ describe('html export: the data', () => {
 
   it('still writes a page for a graph with nothing to draw', async () => {
     const { html } = await render({ entities: [], relationships: [], unresolved: [] });
-    expect(data(html)).toEqual({ version: 1, omitted: 0, nodes: [], edges: [] });
+    expect(data(html)).toEqual({ version: 1, omitted: 0, groups: [], nodes: [], edges: [] });
   });
 
   it('keeps the best-connected nodes past the cap, says how many it left out, and draws no edge to a left-out node', async () => {
@@ -166,11 +175,125 @@ describe('html export: a page that cannot run what the scanned project writes', 
   });
 });
 
+/** Two clear clusters of three files that import in a ring, one link between them, a test file and an external module. */
+function clusters(): Graph {
+  const names = ['src/core/a1.ts', 'src/core/a2.ts', 'src/core/a3.ts', 'src/web/b1.ts', 'src/web/b2.ts', 'src/web/b3.ts'];
+  const ring = (i: number, a: string, b: string) => rel(`r${i}`, `file:${a}`, `file:${b}`);
+  return {
+    entities: [
+      ...names.map(file),
+      ent('file:src/web/b1.test.ts', { name: 'src/web/b1.test.ts', file_path: 'src/web/b1.test.ts', metadata: { isTest: true } }),
+      ent('external-module:zod', { name: 'zod', kind: 'external-module', file_path: undefined, line_start: undefined }),
+    ],
+    relationships: [
+      ring(1, names[0]!, names[1]!),
+      ring(2, names[1]!, names[2]!),
+      ring(3, names[2]!, names[0]!),
+      ring(4, names[3]!, names[4]!),
+      ring(5, names[4]!, names[5]!),
+      ring(6, names[5]!, names[3]!),
+      ring(7, names[0]!, names[3]!),
+      rel('r8', 'file:src/web/b1.test.ts', 'file:src/web/b1.ts'),
+      rel('r9', 'file:src/web/b2.ts', 'external-module:zod'),
+    ],
+    unresolved: [],
+  };
+}
+
+describe('html export: groups', () => {
+  it('gives each cluster of files its own group, named after its folder, and leaves tests and external modules in none', async () => {
+    const d = data((await render(clusters())).html);
+    expect(d.groups).toEqual([
+      { name: 'src/core', size: 3 },
+      { name: 'src/web', size: 3 },
+    ]);
+    const byId = Object.fromEntries(d.nodes.map((n) => [n.id as string, n.group]));
+    expect(byId).toEqual({
+      'external-module:zod': -1,
+      'file:src/core/a1.ts': 0,
+      'file:src/core/a2.ts': 0,
+      'file:src/core/a3.ts': 0,
+      'file:src/web/b1.test.ts': -1,
+      'file:src/web/b1.ts': 1,
+      'file:src/web/b2.ts': 1,
+      'file:src/web/b3.ts': 1,
+    });
+  });
+
+  it('marks only the 36 largest groups, which the page can still tell apart, and says so', async () => {
+    const entities = [];
+    const relationships = [];
+    for (let i = 0; i < 40; i++) {
+      const d = `d${String(i).padStart(2, '0')}`;
+      entities.push(file(`${d}/x.ts`), file(`${d}/y.ts`));
+      relationships.push(rel(`r${i}`, `file:${d}/x.ts`, `file:${d}/y.ts`));
+    }
+    const { html, losses } = await render({ entities, relationships, unresolved: [] });
+    const d = data(html);
+    expect(d.groups).toHaveLength(36);
+    expect(d.groups[35]).toEqual({ name: 'd35', size: 2 });
+    const group = (id: string) => d.nodes.find((n) => n.id === id)!.group;
+    expect(group('file:d00/x.ts')).toBe(0);
+    expect(group('file:d35/y.ts')).toBe(35);
+    expect(group('file:d36/x.ts')).toBe(-1);
+    expect(losses.join('\n')).toContain('only the 36 largest groups are marked');
+  });
+
+  it('does not list a group whose files were all left out for size', async () => {
+    // A hub with 2,600 leaves keeps 2,500 nodes. The pair in zz/ has the lowest degree and the last ids, so it is cut.
+    const entities = [file('hub.ts'), file('zz/x.ts'), file('zz/y.ts')];
+    const relationships = [rel('rp', 'file:zz/x.ts', 'file:zz/y.ts')];
+    for (let i = 0; i < HTML_MAX_NODES + 100; i++) {
+      const name = `f${String(i).padStart(4, '0')}.ts`;
+      entities.push(file(name));
+      relationships.push(rel(`r${i}`, `file:${name}`, 'file:hub.ts'));
+    }
+    const d = data((await render({ entities, relationships, unresolved: [] })).html);
+    expect(d.nodes.some((n) => n.id === 'file:zz/x.ts')).toBe(false);
+    expect(d.groups).toEqual([{ name: '(root)', size: HTML_MAX_NODES }]);
+  });
+
+  it('says nothing about history when none was given', async () => {
+    const { html, losses } = await render(clusters());
+    const d = data(html);
+    expect(d.history).toBeUndefined();
+    expect(d.nodes.some((n) => 'risk' in n)).toBe(false);
+    expect(losses.join('\n')).not.toContain('commits read');
+  });
+});
+
+describe('html export: history', () => {
+  /** a1 has 2 commits and 1 dependant (a3): score 4. a2: 1 commit, dependant a1: 2. b1: 1 commit, dependants a1, b3 and its own test file: 4. */
+  const commits = [
+    { author: 'Zed Author', files: ['src/core/a1.ts', 'src/core/a2.ts'] },
+    { author: 'Zed Author', files: ['src/core/a1.ts'] },
+    { author: 'Yan Other', files: ['src/web/b1.ts', 'README.md'] },
+  ];
+
+  it('puts counts on the files that changed, and no author', async () => {
+    const sink = new MemorySink();
+    await htmlAdapter.export(clusters(), sink, { history: commits });
+    const html = sink.files.get('graph.html')!;
+    const d = data(html);
+    expect(d.history).toEqual({ commits: 3, skipped: 0 });
+    const risk = Object.fromEntries(d.nodes.filter((n) => 'risk' in n).map((n) => [n.id as string, n.risk]));
+    expect(risk).toEqual({
+      'file:src/core/a1.ts': { commits: 2, dependants: 1, score: 4 },
+      'file:src/core/a2.ts': { commits: 1, dependants: 1, score: 2 },
+      'file:src/web/b1.ts': { commits: 1, dependants: 3, score: 4 },
+    });
+    expect(html).not.toContain('Zed Author');
+    expect(html).not.toContain('Yan Other');
+  });
+});
+
 /** What the page's program offers without a document: the parts that need no browser. */
 interface Viewer {
   layout(n: number, edges: number[][], iterations: number): number[];
   matches(labels: string[], query: string): number[];
   neighbours(edges: number[][], i: number): { out: number[]; inn: number[] };
+  groupStyle(g: number): { color: string; shape: string };
+  radius(score: number, max: number): number;
 }
 async function viewer(): Promise<Viewer> {
   const sandbox: { kgViewer?: Viewer } = {};
@@ -286,5 +409,31 @@ describe('html export: the viewer program', () => {
     const edges = [[0, 1, 0], [2, 0, 1], [3, 0, 0], [0, 3, 0]];
     expect(v.neighbours(edges, 0)).toEqual({ out: [1, 3], inn: [2, 3] });
     expect(v.neighbours(edges, 1)).toEqual({ out: [], inn: [0] });
+  });
+});
+
+describe('html export: how the viewer draws groups and risk', () => {
+  it('gives each of the first 36 groups its own colour and shape pair, so colour is never the only cue', async () => {
+    const v = await viewer();
+    const seen = new Set<string>();
+    for (let g = 0; g < 36; g++) {
+      const s = v.groupStyle(g);
+      seen.add(`${s.color}/${s.shape}`);
+    }
+    expect(seen.size).toBe(36);
+    // The first six differ in colour, the next six keep those colours with another shape.
+    expect(v.groupStyle(0).shape).toBe(v.groupStyle(5).shape);
+    expect(v.groupStyle(6).shape).not.toBe(v.groupStyle(0).shape);
+    expect(v.groupStyle(6).color).toBe(v.groupStyle(0).color);
+    expect(v.groupStyle(-1)).toEqual({ color: '#c3cbd8', shape: 'circle' });
+  });
+
+  it('grows a node with its score, up to a limit, and leaves the rest at the plain size', async () => {
+    const v = await viewer();
+    expect(v.radius(0, 10)).toBe(4.5);
+    expect(v.radius(5, 0)).toBe(4.5);
+    expect(v.radius(10, 10)).toBe(12.5);
+    expect(v.radius(2.5, 10)).toBe(8.5);
+    expect(v.radius(40, 10)).toBe(12.5);
   });
 });

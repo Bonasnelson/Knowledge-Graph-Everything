@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCli } from '../src/cli.js';
@@ -116,5 +116,46 @@ describe('kg analyze cochange', () => {
     expect(hidden.out.split('\n').slice(1, 3)).toEqual(['1  3 together  src/c.ts  src/d.ts  (no dependency)', '']);
     const strict = await kg('analyze', 'cochange', '--root', root, '--min-together', '4');
     expect(strict.out).toContain('No pair of files changed together often enough.');
+  });
+});
+
+describe('kg export html --history', () => {
+  const page = async (...extra: string[]) => {
+    const out = join(base, `html-${extra.length}`);
+    const r = await kg('export', 'html', '--root', root, '--out', out, '--force', ...extra);
+    expect(r.code).toBe(0);
+    const html = await readFile(join(out, 'graph.html'), 'utf8');
+    return { html, data: JSON.parse(/<script id="kg-data" type="application\/json">([\s\S]*?)<\/script>/.exec(html)![1]!) };
+  };
+
+  it('sizes the files that change most where much depends on them, with counts and no author', async () => {
+    const { html, data } = await page('--history');
+    expect(data.history).toEqual({ commits: 5, skipped: 0 });
+    const a = data.nodes.find((n: { id: string }) => n.id === 'file:src/a.ts');
+    // The same numbers "kg analyze hotspots" gives: 3 commits x (1 + 1 dependant).
+    expect(a.risk).toEqual({ commits: 3, dependants: 1, score: 6 });
+    expect(html).not.toMatch(/example\.invalid/);
+  });
+
+  it('reads only the commits asked for', async () => {
+    const { data } = await page('--history', '--commits', '2');
+    expect(data.history).toEqual({ commits: 2, skipped: 0 });
+    expect(data.nodes.find((n: { id: string }) => n.id === 'file:src/a.ts').risk).toBeUndefined();
+  });
+
+  it('adds nothing about history without the flag', async () => {
+    const { data } = await page();
+    expect(data.history).toBeUndefined();
+    expect(data.nodes.some((n: { risk?: unknown }) => n.risk !== undefined)).toBe(false);
+  });
+
+  it('refuses the flag for another format, and a folder that is not a repository', async () => {
+    const r = await kg('export', 'mermaid', '--root', root, '--out', join(base, 'm'), '--history');
+    expect(r.code).not.toBe(0);
+    expect(r.err).toMatch(/html format only/);
+    const plain = join(base, 'plain');
+    const p = await kg('export', 'html', '--root', plain, '--out', join(base, 'p'), '--history');
+    expect(p.code).not.toBe(0);
+    expect(p.err).toMatch(/git/);
   });
 });
