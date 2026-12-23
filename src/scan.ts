@@ -81,6 +81,7 @@ const LANGUAGES: Record<string, string> = {
   yaml: 'yaml', yml: 'yaml',
   py: 'python', pyi: 'python',
   go: 'go',
+  java: 'java',
 };
 
 const MATCH_OPTS = { dot: true } as const;

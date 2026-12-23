@@ -9,6 +9,7 @@ import { parseEntityId } from './ids.js';
 import type { PdfJs } from './core/documents/pdf.js';
 import { extractFile } from './extract/index.js';
 import { initGo } from './extract/go-node.js';
+import { initJava } from './extract/grammars-node.js';
 import { initPython } from './extract/python-node.js';
 import { safePrint } from './redact.js';
 import { scan, type ScanFile, type SkipReason } from './scan.js';
@@ -168,6 +169,7 @@ async function run(opts: BuildOptions, force: boolean): Promise<BuildReport> {
         let moved = 0;
         if (changed.some((f) => f.language === 'python')) await initPython();
         if (changed.some((f) => f.language === 'go')) await initGo();
+        if (changed.some((f) => f.language === 'java')) await initJava();
         for (const file of changed) {
           const wasStored = stored.get(file.path);
           const candidates = wasStored === undefined ? unmatched.get(file.hash) : undefined;

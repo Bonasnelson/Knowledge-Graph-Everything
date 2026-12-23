@@ -336,7 +336,7 @@ export interface UnusedReport {
 const SYMBOL_KINDS: readonly EntityKind[] = ['function', 'class', 'enum', 'variable'];
 /** Interfaces and type aliases are erased at run time and are often used only as annotations, which leave few edges. */
 const TYPE_KINDS: readonly EntityKind[] = ['interface', 'type'];
-const CODE_LANGUAGES = new Set(['typescript', 'javascript', 'python', 'go']);
+const CODE_LANGUAGES = new Set(['typescript', 'javascript', 'python', 'go', 'java']);
 /** Files that nothing imports by design: entry points, declarations, tool configuration. */
 const ENTRY_FILE = /(^|\/)((index|main|cli|setup|conftest|__init__|__main__)\.[^/.]+|[^/]+\.d\.ts|[^/]+\.config\.[^/.]+)$/;
 const USE_TYPES = new Set<RelType>([...RUNTIME_TYPES, 'type-depends-on']);

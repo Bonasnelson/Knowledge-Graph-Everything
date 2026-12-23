@@ -6,6 +6,7 @@ import type { Graph, RawRef } from './contracts.js';
 import { dirId, entityId, externalId, normalizePath, parseEntityId, projectId, relationshipId, termId } from './ids.js';
 import { safePrint } from './redact.js';
 import { createGoIndex, isGoPath, isGoTestPath, parseGoMod } from './resolve-go.js';
+import { createNamespaceIndex, isBuiltinNamespace, isNamespacedPath } from './resolve-namespaced.js';
 import { createPythonIndex, PYTHON_BUILTIN_CLASSES, type PyTarget } from './resolve-python.js';
 import { CONFIDENCE, GLOBAL_KINDS, REL_WEIGHTS, type Entity, type EntityKind, type RelType, type Relationship, type Unresolved } from './schema.js';
 
@@ -417,6 +418,39 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
     return undefined;
   }
 
+  // Java, C# and PHP: a type is found by its namespace. `wildcardScopes` are the namespaces a file pulled in whole.
+  const nsOf = (p: string): string => {
+    const v = byId.get(entityId('file', p))?.metadata.namespace;
+    return typeof v === 'string' ? v : '';
+  };
+  const nsIndex = createNamespaceIndex(
+    [...filePaths].filter(isNamespacedPath).map((p) => ({ path: p, namespace: nsOf(p), types: [...(topLevel.get(p)?.keys() ?? [])] })),
+  );
+  const wildcardScopes = new Map<string, string[]>();
+
+  function resolveNamespacedImport(ref: RawRef, path: string): void {
+    const wildcard = ref.metadata.wildcard === true;
+    const target = nsIndex.classify(ref.targetText, wildcard);
+    const m = importBindings.get(path) ?? new Map<string, NameBinding>();
+    const local = typeof ref.metadata.name === 'string' ? ref.metadata.name : '';
+    if (target.kind === 'type') {
+      addEdge(ref.type, ref.sourceId, entityId('file', target.path), CONFIDENCE.resolved, ref, { form: 'import' });
+      if (local !== '' && !m.has(local)) m.set(local, { kind: 'internal', path: target.path, imported: local });
+    } else if (target.kind === 'member') {
+      addEdge(ref.type, ref.sourceId, entityId('file', target.path), CONFIDENCE.resolved, ref, { form: 'import' });
+    } else if (target.kind === 'namespace') {
+      // A namespace is many files; the ones this file declares itself are not a dependency.
+      for (const f of target.files) if (f !== path) addEdge(ref.type, ref.sourceId, entityId('file', f), CONFIDENCE.heuristic, ref, { form: 'import' });
+      wildcardScopes.set(path, [...(wildcardScopes.get(path) ?? []), ref.targetText]);
+    } else if (target.kind === 'missing') {
+      addUnresolved(ref.type, ref, 'symbol-not-found');
+    } else {
+      addEdge(ref.type, ref.sourceId, externalEntity(target.name, isBuiltinNamespace(path, target.name), ref), CONFIDENCE.resolved, ref, { form: 'import' });
+      if (local !== '' && !wildcard && !m.has(local)) m.set(local, { kind: 'external' });
+    }
+    if (m.size > 0) importBindings.set(path, m);
+  }
+
   function resolveGoImport(ref: RawRef, path: string): void {
     const target = goIndex.resolve(ref.targetText);
     if (target.kind === 'unresolved') {
@@ -504,6 +538,10 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
     }
     if (isGoPath(src.file_path)) {
       resolveGoImport(ref, src.file_path);
+      continue;
+    }
+    if (isNamespacedPath(src.file_path)) {
+      resolveNamespacedImport(ref, src.file_path);
       continue;
     }
     const res = resolveModule(ref.targetText, src.file_path);
@@ -664,6 +702,21 @@ export function resolveGraph(input: ResolveInput): ResolveResult {
       const id = exportsOf(b.path).get(b.imported);
       const e = id ? byId.get(id) : undefined;
       return e ? descend(e, rest) : { kind: 'unresolved', reason: 'symbol-not-found' };
+    }
+    if (isNamespacedPath(file)) {
+      // Names a file sees without an import: its own namespace, then the namespaces it pulled in whole.
+      for (const ns of [nsOf(file), ...(wildcardScopes.get(file) ?? [])]) {
+        for (const p of nsIndex.files(ns)) {
+          const e = topLevel.get(p)?.get(head);
+          if (e) return descend(e, rest);
+        }
+      }
+      // A name written in full, such as `com.acme.Api`.
+      const full = nsIndex.reach(text);
+      const entity = full ? topLevel.get(full.path)?.get(full.name) : undefined;
+      if (full && entity) return descend(entity, full.rest);
+      // A base type from the standard library, a package we do not have, or a name the language supplies: not provably missing.
+      return { kind: 'dropped', why: 'global' };
     }
     if (isGoPath(file)) {
       const hit = goFound(goScope(file), head, rest);
