@@ -12,6 +12,7 @@ import { loadConfigFile } from './config-file.js';
 import { checkLayers, parseLayers } from './layers.js';
 import { findEntityId } from './lookup.js';
 import { summarize } from './report.js';
+import { staleOf } from './stale.js';
 import { ENTITY_KINDS } from './schema.js';
 import { embedderForSearch, EmbedError, semanticSearch, type Embedder } from './embed.js';
 import { MAX_QUERY_LENGTH, MAX_SEARCH_LIMIT, SearchError, searchGraph } from './search.js';
@@ -23,6 +24,8 @@ export interface McpOptions {
   db?: string;
   /** Replaces the real embedding model; tests only. */
   embedder?: () => Promise<Embedder>;
+  /** Another part of the process keeps the graph current (`kg mcp --watch`), so `report` does not check for stale files. */
+  watching?: boolean;
 }
 
 /** A problem the caller can fix by changing its request; its message is safe to show. */
@@ -337,7 +340,7 @@ export function createMcpServer(opts: McpOptions): McpServer {
       inputSchema: {},
       annotations: readOnly,
     },
-    () => reply(() => withGraph(async (g, store) => summarize(g, await store.lastRun()))),
+    () => reply(() => withGraph(async (g, store) => summarize(g, await store.lastRun(), opts.watching ? undefined : await staleOf(root, store)))),
   );
 
   return server;

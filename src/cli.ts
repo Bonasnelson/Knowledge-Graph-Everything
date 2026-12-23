@@ -26,6 +26,7 @@ import { ExportError } from './export/writer.js';
 import { checkLayers, parseLayers } from './layers.js';
 import { redact, safePrint } from './redact.js';
 import { formatBuild, formatSummary, summarize } from './report.js';
+import { staleOf } from './stale.js';
 import { ENTITY_KINDS, type EntityKind } from './schema.js';
 import { openStore, readGraph, StoreError, type KgStore } from './store.js';
 import type { Graph } from './contracts.js';
@@ -459,7 +460,7 @@ export async function runCli(argv: string[], io: Io): Promise<number> {
     .description('Counts of what the stored graph holds, and what could not be resolved.')
     .addOption(rootOption()).addOption(dbOption()).addOption(jsonOption())
     .action(async (o: { root: string; db?: string; json?: boolean }) => {
-      const s = await withGraph(o, async (g, store) => summarize(g, await store.lastRun()));
+      const s = await withGraph(o, async (g, store) => summarize(g, await store.lastRun(), await staleOf(resolve(io.cwd, o.root), store)));
       emit(s, () => formatSummary(s), !!o.json);
     });
 
@@ -512,7 +513,7 @@ export async function runCli(argv: string[], io: Io): Promise<number> {
       const db = dbFor({ root: rootArg ?? '.', db: o.db });
       if (!(await stat(db).then((s) => s.isFile(), () => false))) throw new CliError(`No graph found at ${safePrint(db)}. Run "kg build" first.`);
       const { serveMcp } = await import('./mcp.js');
-      const session = await serveMcp({ root, db, ...(io.embedder ? { embedder: io.embedder } : {}) }, io.mcpTransport);
+      const session = await serveMcp({ root, db, ...(o.watch ? { watching: true } : {}), ...(io.embedder ? { embedder: io.embedder } : {}) }, io.mcpTransport);
       if (!o.watch) return;
       // Standard output belongs to the protocol, so everything the watcher has to say goes to the error stream.
       const stop = new AbortController();

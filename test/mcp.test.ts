@@ -357,3 +357,29 @@ describe('mcp server without a graph', () => {
     await c.close();
   });
 });
+
+describe('mcp server report staleness', () => {
+  it('says which files differ from the build, and nothing when the graph is current', async () => {
+    // Bug it catches: an agent trusting an old graph without being told it is old.
+    const root = await repo('stale', { 'package.json': '{"name":"stale"}', 'a.ts': 'export const a = 1;\n' });
+    const c = await connect(root);
+    expect((await call(c, 'report', {})).data.stale).toBeUndefined();
+    await put(root, 'a.ts', 'export const a = 100;\n');
+    await put(root, 'b.ts', 'export const b = 1;\n');
+    const r = await call(c, 'report', {});
+    expect(r.data.stale).toEqual({ changed: 1, deleted: 0, added: 1, sample: { changed: ['a.ts'], deleted: [], added: ['b.ts'] } });
+    await c.close();
+  });
+
+  it('leaves the check out when the server updates the graph itself', async () => {
+    // Bug it catches: a --watch server warning about files it is about to pick up, or paying for a scan on every report.
+    const root = await repo('stale-watch', { 'package.json': '{"name":"w"}', 'a.ts': 'export const a = 1;\n' });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await createMcpServer({ root, watching: true }).connect(a);
+    const c = new Client({ name: 'test', version: '0' });
+    await c.connect(b);
+    await put(root, 'a.ts', 'export const a = 100;\n');
+    expect((await call(c, 'report', {})).data.stale).toBeUndefined();
+    await c.close();
+  });
+});

@@ -45,6 +45,8 @@ export interface ScanResult {
   skipped: Skipped[];
   /** True when the maxFiles limit stopped the scan early. */
   truncated: boolean;
+  /** With `listOnly`: the paths a full scan would open, in walk order. Nothing is opened or read. */
+  listed?: string[];
 }
 export interface ScanOptions {
   /** Allow a filesystem root or home directory as the scan root. */
@@ -57,6 +59,8 @@ export interface ScanOptions {
   pdfjs?: PdfJs | (() => Promise<PdfJs>);
   /** Largest document file read, in bytes. */
   maxDocumentBytes?: number;
+  /** Only list the files a scan would read, in `listed`, without opening any. For a quick check of what is new. */
+  listOnly?: boolean;
 }
 
 export const DEFAULT_MAX_DOCUMENT_BYTES = 25 * 1024 * 1024;
@@ -134,6 +138,7 @@ export async function scan(config: KgConfig, opts: ScanOptions = {}): Promise<Sc
 
   const files: ScanFile[] = [];
   const skipped: Skipped[] = [];
+  const listed: string[] = [];
   let truncated = false;
 
   async function readSource(rel: string, abs: string, language: string): Promise<void> {
@@ -247,11 +252,12 @@ export async function scan(config: KgConfig, opts: ScanOptions = {}): Promise<Sc
         skipped.push({ path: rel, reason: 'unsupported' });
         continue;
       }
-      if (files.length >= limits.maxFiles) {
+      if (files.length + listed.length >= limits.maxFiles) {
         truncated = true;
         return;
       }
-      await readSource(rel, join(absDir, e.name), language);
+      if (opts.listOnly) listed.push(rel);
+      else await readSource(rel, join(absDir, e.name), language);
     }
   }
 
@@ -259,5 +265,5 @@ export async function scan(config: KgConfig, opts: ScanOptions = {}): Promise<Sc
 
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   skipped.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  return { files, skipped, truncated };
+  return opts.listOnly ? { files, skipped, truncated, listed } : { files, skipped, truncated };
 }

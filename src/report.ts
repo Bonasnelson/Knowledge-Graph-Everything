@@ -1,6 +1,7 @@
 import type { Graph, RunRecord } from './contracts.js';
 import type { BuildReport } from './build.js';
 import { safePrint } from './redact.js';
+import type { Staleness } from './stale.js';
 
 export interface GraphSummary {
   entities: number;
@@ -12,6 +13,29 @@ export interface GraphSummary {
   /** A few unresolved references, so the reader can see what was left out. */
   unresolvedSample: { source: string; type: string; target: string; reason: string }[];
   lastRun?: RunRecord;
+  /** Present only when files differ from the build. Absent means up to date, or that the check could not be made. */
+  stale?: StaleSummary;
+}
+
+export interface StaleSummary {
+  changed: number;
+  deleted: number;
+  added: number;
+  /** The first few paths of each kind. */
+  sample: Staleness;
+}
+
+const STALE_SAMPLE = 5;
+
+/** Counts and a few paths, or undefined when nothing differs. */
+export function staleSummary(s: Staleness | undefined): StaleSummary | undefined {
+  if (s === undefined || s.changed.length + s.deleted.length + s.added.length === 0) return undefined;
+  return {
+    changed: s.changed.length,
+    deleted: s.deleted.length,
+    added: s.added.length,
+    sample: { changed: s.changed.slice(0, STALE_SAMPLE), deleted: s.deleted.slice(0, STALE_SAMPLE), added: s.added.slice(0, STALE_SAMPLE) },
+  };
 }
 
 const SAMPLE = 10;
@@ -22,7 +46,8 @@ function count<T>(items: readonly T[], key: (t: T) => string): Record<string, nu
   return Object.fromEntries(Object.entries(out).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 }
 
-export function summarize(graph: Graph, lastRun?: RunRecord): GraphSummary {
+export function summarize(graph: Graph, lastRun?: RunRecord, stale?: Staleness): GraphSummary {
+  const staleInfo = staleSummary(stale);
   return {
     entities: graph.entities.length,
     relationships: graph.relationships.length,
@@ -35,6 +60,7 @@ export function summarize(graph: Graph, lastRun?: RunRecord): GraphSummary {
       .slice(0, SAMPLE)
       .map((u) => ({ source: u.source_entity_id, type: u.relationship_type, target: u.target_text, reason: u.reason })),
     lastRun,
+    ...(staleInfo ? { stale: staleInfo } : {}),
   };
 }
 
@@ -52,6 +78,14 @@ export function formatSummary(s: GraphSummary): string {
     if (s.unresolved > s.unresolvedSample.length) lines.push(`  ... and ${s.unresolved - s.unresolvedSample.length} more`);
   }
   if (s.lastRun) lines.push(`Last run: ${s.lastRun.finishedAt}, ${s.lastRun.filesScanned} files scanned, ${s.lastRun.filesChanged} changed`);
+  if (s.stale) {
+    const n = s.stale.changed + s.stale.deleted + s.stale.added;
+    lines.push(`Stale: ${n} ${n === 1 ? 'file differs' : 'files differ'} from the build (${s.stale.changed} changed, ${s.stale.deleted} deleted, ${s.stale.added} new). Run "kg update".`);
+    for (const [label, count, paths] of [['changed', s.stale.changed, s.stale.sample.changed], ['deleted', s.stale.deleted, s.stale.sample.deleted], ['new', s.stale.added, s.stale.sample.added]] as const) {
+      for (const p of paths) lines.push(`  ${label}: ${safePrint(p)}`);
+      if (count > paths.length) lines.push(`  ... and ${count - paths.length} more ${label}`);
+    }
+  }
   return lines.join('\n');
 }
 
