@@ -55,7 +55,7 @@ A dependency graph answers "what imports what". Real questions are harder: *what
 
 ## Quick start
 
-Requires Node 20.9 or newer. The package is not on npm yet, so install from a clone (about 120 MB installed):
+Requires Node 20.9 or newer. The package is not on npm yet. Each [release](https://github.com/Bonasnelson/Knowledge-Graph-Everything/releases) carries a ready-built tarball: download `knowledge-graph-everything-<version>.tgz` and install it with `npm install -g ./knowledge-graph-everything-<version>.tgz`, then run `kg`. It is also published to GitHub Packages as `@bonasnelson/knowledge-graph-everything`. To work on the code, install from a clone instead (about 120 MB installed):
 
 ```sh
 git clone https://github.com/Bonasnelson/Knowledge-Graph-Everything.git
