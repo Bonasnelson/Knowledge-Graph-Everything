@@ -290,7 +290,7 @@ export class Service implements Backend {
       cyclesRemoved: diff.cycles.removed.length,
     };
     return {
-      baseName: stemOf(file.path),
+      baseName: base.entities.find((e) => e.kind === 'project')?.name ?? stemOf(file.path),
       counts,
       same: Object.values(counts).every((n) => n === 0),
       entities: entities.slice(0, MAX_CHANGES),

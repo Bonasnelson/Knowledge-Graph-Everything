@@ -28,6 +28,9 @@
   const FADED = '#2a2c31';
   const FADED_EDGE = 'rgba(255,255,255,0.06)';
   // A solid plate behind each label keeps it readable where it crosses a node or an edge.
+  // A comparison: removed items are drawn see-through, so they read as gone but can still be found.
+  const GHOST_ALPHA = 0.5;
+  const CHANGED_EDGE = { added: 'rgba(62,207,142,0.75)', removed: 'rgba(239,106,94,0.65)' } as const;
   const PLATE = 'rgba(11,12,14,0.88)';
   const LABEL_FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
@@ -48,13 +51,13 @@
       const angle = i * 2.399963;
       const radius = Math.sqrt(i + 1) * 2;
       g.addNode(n.id, {
-        x: Math.cos(angle) * radius, y: Math.sin(angle) * radius, size: n.size, label: n.label, color: n.color,
-        labelFont: LABEL_FONT, labelSize, labelColor: LABEL, hub: hubs.has(n.id),
+        x: Math.cos(angle) * radius, y: Math.sin(angle) * radius, size: n.size, label: n.label, color: n.change === 'removed' ? rgba(n.color, GHOST_ALPHA) : n.color,
+        labelFont: LABEL_FONT, labelSize, labelColor: n.change === 'removed' ? rgba(LABEL, 0.7) : LABEL, hub: hubs.has(n.id),
       });
     });
     for (const e of v.edges) {
       if (e.source === e.target || !g.hasNode(e.source) || !g.hasNode(e.target)) continue;
-      g.addEdgeWithKey(e.id, e.source, e.target, { size: 1, color: EDGE });
+      g.addEdgeWithKey(e.id, e.source, e.target, e.change === undefined ? { size: 1, color: EDGE } : { size: 1.5, color: CHANGED_EDGE[e.change] });
     }
     if (g.order > 1) {
       forceAtlas2.assign(g, { iterations: g.order > 1500 ? 80 : 200, settings: { ...forceAtlas2.inferSettings(g), barnesHutOptimize: g.order > 500, slowDown: 2 } });

@@ -269,6 +269,13 @@ describe('Service saved graphs', () => {
     expect(c.cycles[0]).toMatchObject({ change: 'added', names: ['a.ts', 'b.ts', 'a.ts'] });
   });
 
+  it('names the earlier graph by its project, not by the generic file name', async () => {
+    const s = service();
+    await s.load({ files: V2, project: 'After' });
+    const c = await s.compare(await savedJson(V1, 'Before'));
+    expect(c.baseName).toBe('Before');
+  });
+
   it('says there is no change when a graph is compared with itself', async () => {
     const s = service();
     await s.load({ files: V1, project: 'Code' });

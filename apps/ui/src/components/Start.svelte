@@ -9,9 +9,11 @@
     progress?: Progress;
     error?: string;
     onbuild: (files: PickedFile[], pasted: string) => void;
+    /** A saved graph file was picked; open it as the graph. */
+    onopen: (file: PickedFile) => void;
     oncancel: () => void;
   }
-  let { platform, busy, progress, error, onbuild, oncancel }: Props = $props();
+  let { platform, busy, progress, error, onbuild, onopen, oncancel }: Props = $props();
 
   let files = $state.raw<PickedFile[]>([]);
   let pasted = $state('');
@@ -21,6 +23,7 @@
   let nativeError = $state('');
   let fileInput: HTMLInputElement;
   let folderInput: HTMLInputElement;
+  let savedInput = $state<HTMLInputElement>();
 
   const totalSize = $derived(files.reduce((a, f) => a + f.size, 0));
   const size = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
@@ -55,6 +58,12 @@
     } finally {
       reading = false;
     }
+  }
+  function openSaved(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (file !== undefined) onopen({ path: file.name, size: file.size, blob: file });
   }
   function picked(event: Event) {
     const input = event.currentTarget as HTMLInputElement;
@@ -111,6 +120,8 @@
   {:else}
     <div class="actions">
       <button class="btn primary" type="button" disabled={!canBuild} onclick={() => onbuild(files, pasted)}>Build the graph</button>
+      <button class="link" type="button" onclick={() => savedInput?.click()}>Open a saved graph</button>
+      <input bind:this={savedInput} type="file" accept=".json,.zip,application/json,application/zip" hidden onchange={openSaved} />
       <span class="privacy">{platform.kind === 'desktop' ? 'Everything is read and built on this computer. Nothing is uploaded.' : 'Everything is read and built in this page. Nothing is uploaded.'}</span>
     </div>
   {/if}
