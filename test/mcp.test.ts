@@ -83,6 +83,7 @@ describe('mcp server', () => {
       'communities',
       'cycles',
       'get_entity',
+      'hotspots',
       'hubs',
       'impact',
       'layers',

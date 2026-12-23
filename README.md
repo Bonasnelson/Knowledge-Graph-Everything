@@ -118,8 +118,8 @@ A validation step runs before storage and rejects structurally impossible edges 
 
 | Command | Purpose |
 | --- | --- |
-| `kg build [root]` | Scan the project and rebuild the graph from scratch. |
-| `kg update [root]` | Re-read only files that changed. Same result as a full build. |
+| `kg build [root]` | Scan the project and rebuild the graph from scratch. `--history` also stores how often each file changed in git (counts only; `--commits` sets how many commits to read). |
+| `kg update [root]` | Re-read only files that changed. Same result as a full build. Takes `--history` too. |
 | `kg watch [root]` | Update the graph now and again after every burst of file changes, until you press Ctrl+C. Changes under `.git`, `.kg` and `node_modules` are ignored, and a save that changes nothing in the graph prints nothing. `--debounce ms` (default 300), `--db`, `--documents`. |
 | `kg report` | Counts of what the graph holds, the unresolved references with reasons, and a `Stale:` line when files changed, were deleted or were added since the build. |
 | `kg analyze cycles` | Find import cycles between files. Exit code `2` when any exist. `--include-dynamic` also counts `import()` edges. |
@@ -165,7 +165,7 @@ kg diff base.db --markdown --fail-on cycles,layers
 
 **Can a pull request be checked automatically?** Copy [`examples/github-actions/kg-diff.yml`](examples/github-actions/kg-diff.yml) to `.github/workflows/`. For each pull request it builds the graph of the base commit and of the branch, writes the `kg diff` table to the job summary, keeps one comment on the pull request up to date (skipped for pull requests from forks, which get a read-only token), and fails the job when the change adds a cycle. Add `layers` to its `--fail-on` when `kg.config.json` has layer rules. Until the package is on npm the workflow builds the tool from this repository; pin that clone to a commit you have read.
 
-**Where is the risk?** `kg analyze hotspots` ranks files by how often they change times how many files depend on them, and `kg analyze cochange` shows files that change together, including pairs with no import between them (a hidden coupling). Both read `git log` on demand and are not stored in the graph. Commits that touch more than 50 graph files (bulk renames, formatting) are left out. The MCP server does not offer them, because it never runs git.
+**Where is the risk?** `kg analyze hotspots` ranks files by how often they change times how many files depend on them, and `kg analyze cochange` shows files that change together, including pairs with no import between them (a hidden coupling). Both read `git log` on demand and are not stored in the graph. Commits that touch more than 50 graph files (bulk renames, formatting) are left out. The MCP server never runs git, so its `hotspots` tool reads counts stored by `kg build --history` instead (no author names, only how many people), and says how old they are.
 
 **How is the code grouped?** `kg analyze communities` clusters the file graph (Louvain, deterministic) and `--suggest-layers` turns the groups into rules you can paste into `kg.config.json`.
 
@@ -216,7 +216,7 @@ An MCP client entry looks like this:
 { "command": "node", "args": ["/path/to/dist/cli.js", "mcp", "/path/to/project"] }
 ```
 
-The server is read-only: it never builds or writes. It offers twelve tools: `search`, `get_entity`, `neighbors`, `impact`, `cycles`, `hubs`, `layers`, `communities`, `report`, `path` (why one thing depends on another), `changed` (what editing some files reaches, and which tests) and `unused` (candidates to look at, not to delete). Names and paths in results are marked as data, not instructions, so a hostile file name cannot steer the agent. Run `kg build` first, and start the server with `kg mcp --watch` (or leave `kg watch` running in another terminal) so the answers follow your edits. Without `--watch`, the `report` tool adds a `stale` field when the project has moved on since the build.
+The server is read-only: it never builds or writes. It offers thirteen tools: `search`, `get_entity`, `neighbors`, `impact`, `cycles`, `hubs`, `layers`, `communities`, `hotspots`, `report`, `path` (why one thing depends on another), `changed` (what editing some files reaches, and which tests) and `unused` (candidates to look at, not to delete). Names and paths in results are marked as data, not instructions, so a hostile file name cannot steer the agent. Run `kg build` first, and start the server with `kg mcp --watch` (or leave `kg watch` running in another terminal) so the answers follow your edits. Without `--watch`, the `report` tool adds a `stale` field when the project has moved on since the build.
 
 Two resources, `kg://report` and `kg://layers`, hold the same report and layer check as JSON for clients that attach resources to a chat. Two prompts start a task: `review-change` (give it the changed files, one per line) tells the agent to run `changed`, `impact`, `cycles` and `layers`, and `where-should-this-live` (give it a sentence) points it at `communities`, `search` and `layers`. What you type into a prompt is passed on as quoted data, never as an instruction, and is limited to 200 files or 500 characters.
 

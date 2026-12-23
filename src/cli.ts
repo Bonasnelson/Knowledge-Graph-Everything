@@ -9,7 +9,7 @@ import { Command, CommanderError, Option } from 'commander';
 import { AnalysisError, cycles, hubs, impact, type CycleScope } from './analysis.js';
 import { affectedByChange, diffGraphs, formatDiffMarkdown, shortestPath, unusedCandidates, type GraphDiff, type UnusedCandidate } from './change.js';
 import { communities, suggestLayers } from './communities.js';
-import { analyzeHistory } from './history.js';
+import { analyzeHistory, snapshotHistory } from './history.js';
 import { changedSince, commitHistory, GitError } from './git.js';
 import { ignoreGraphFiles, watchProject } from './watch.js';
 import { pastedTextFile } from './core/documents/index.js';
@@ -141,8 +141,11 @@ export async function runCli(argv: string[], io: Io): Promise<number> {
       .option('--llm', 'ask a model to find the entities and relations in documents (build only; needs ANTHROPIC_API_KEY; shows the cost first)')
       .option('--llm-model <id>', `model for --llm (default ${DEFAULT_MODEL})`)
       .option('--yes', 'with --llm: go ahead after the cost estimate')
-      .action(async (rootArg: string | undefined, o: { db?: string; json?: boolean; allowBroadRoot?: boolean; documents?: boolean; text?: boolean; llm?: boolean; llmModel?: string; yes?: boolean }) => {
+      .option('--history', 'also store how often each file changed in git (counts only, no names), for the MCP hotspots tool')
+      .addOption(new Option('--commits <n>', 'with --history: how many recent commits to read').argParser(positiveInt('--commits')).default(1000))
+      .action(async (rootArg: string | undefined, o: { db?: string; json?: boolean; allowBroadRoot?: boolean; documents?: boolean; text?: boolean; llm?: boolean; llmModel?: string; yes?: boolean; history?: boolean; commits: number }, cmd: Command) => {
         const root = resolve(io.cwd, rootArg ?? '.');
+        if (!o.history && cmd.getOptionValueSource('commits') === 'cli') throw new CliError('--commits works with --history only.');
         if (o.llm) {
           if (mode !== 'build') throw new CliError('--llm works with "kg build" only: "kg update" would keep the old answers for unchanged files.');
           if (!o.documents && !o.text) throw new CliError('--llm needs --documents or --text: it reads documents, not code.');
@@ -166,6 +169,21 @@ export async function runCli(argv: string[], io: Io): Promise<number> {
         }
         const report: BuildReport = await run({ root, dbPath: o.db ? resolve(io.cwd, o.db) : undefined, user, allowBroadRoot: o.allowBroadRoot, documents: o.documents, extraFiles });
         emit(report, () => formatBuild(mode, report), !!o.json);
+        if (o.history) {
+          const at = o.db ? resolve(io.cwd, o.db) : join(root, '.kg', 'graph.db');
+          try {
+            const commits = await commitHistory(root, { max: o.commits });
+            const snapshot = await withGraphAt(at, async (g, store) => {
+              const made = snapshotHistory(g, commits);
+              await store.setMeta('history', JSON.stringify(made));
+              return made;
+            });
+            if (!o.json) line(`Stored the change counts of ${snapshot.commits} commit${snapshot.commits === 1 ? '' : 's'} (${snapshot.skipped} left out as too large).`);
+          } catch (e) {
+            if (e instanceof GitError) throw new CliError(`The graph was built, but its history was not stored: ${safePrint(e.message)}`);
+            throw e;
+          }
+        }
       });
   }
 

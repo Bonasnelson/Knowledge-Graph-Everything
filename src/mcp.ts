@@ -18,6 +18,7 @@ import { ENTITY_KINDS } from './schema.js';
 import { embedderForSearch, EmbedError, semanticSearch, type Embedder } from './embed.js';
 import { MAX_QUERY_LENGTH, MAX_SEARCH_LIMIT, SearchError, searchGraph } from './search.js';
 import { openStore, readGraph, StoreError } from './store.js';
+import { hotspotsFromSnapshot, parseSnapshot } from './history.js';
 
 export interface McpOptions {
   /** Project folder. The graph is read from `<root>/.kg/graph.db` unless `db` is given. */
@@ -350,6 +351,24 @@ export function createMcpServer(opts: McpOptions): McpServer {
       annotations: readOnly,
     },
     ({ top, kind }) => reply(() => withGraph((g) => hubs(g, { top, kind }))),
+  );
+
+  server.registerTool(
+    'hotspots',
+    {
+      description:
+        'Files that change often and that much depends on, from the history stored by "kg build --history": commits x (1 + dependants). Counts only, no names of people. The server never runs git, so the numbers are as old as capturedAt.',
+      inputSchema: { top: z.number().int().min(1).max(50).default(10) },
+      annotations: readOnly,
+    },
+    ({ top }) =>
+      reply(() =>
+        withGraph(async (g, store) => {
+          const snapshot = parseSnapshot((await store.getMeta('history')) ?? '');
+          if (snapshot === undefined) throw new ToolError('No history is stored. Run "kg build --history" (or "kg update --history") in the project, then ask again.');
+          return { capturedAt: snapshot.capturedAt, commits: snapshot.commits, skipped: snapshot.skipped, ...capped(hotspotsFromSnapshot(g, snapshot), top) };
+        }),
+      ),
   );
 
   server.registerTool(
