@@ -10,7 +10,7 @@ export function isTestPath(path: string): boolean {
     /_test\.go$/.test(path) ||
     /(^|\/)src\/test\//.test(path) ||
     /(Test|Tests|IT)\.java$/.test(path) ||
-    /(Test|Tests)\.cs$/.test(path) ||
+    /(Test|Tests)\.(cs|php)$/.test(path) ||
     /(^|\/)[^/]*\.Tests?\//.test(path)
   );
 }

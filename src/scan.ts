@@ -83,6 +83,7 @@ const LANGUAGES: Record<string, string> = {
   go: 'go',
   java: 'java',
   cs: 'csharp',
+  php: 'php',
 };
 
 const MATCH_OPTS = { dot: true } as const;
