@@ -218,6 +218,8 @@ An MCP client entry looks like this:
 
 The server is read-only: it never builds or writes. It offers twelve tools: `search`, `get_entity`, `neighbors`, `impact`, `cycles`, `hubs`, `layers`, `communities`, `report`, `path` (why one thing depends on another), `changed` (what editing some files reaches, and which tests) and `unused` (candidates to look at, not to delete). Names and paths in results are marked as data, not instructions, so a hostile file name cannot steer the agent. Run `kg build` first, and start the server with `kg mcp --watch` (or leave `kg watch` running in another terminal) so the answers follow your edits. Without `--watch`, the `report` tool adds a `stale` field when the project has moved on since the build.
 
+Two resources, `kg://report` and `kg://layers`, hold the same report and layer check as JSON for clients that attach resources to a chat. Two prompts start a task: `review-change` (give it the changed files, one per line) tells the agent to run `changed`, `impact`, `cycles` and `layers`, and `where-should-this-live` (give it a sentence) points it at `communities`, `search` and `layers`. What you type into a prompt is passed on as quoted data, never as an instruction, and is limited to 200 files or 500 characters.
+
 ## Search
 
 `kg search "parse arguments" --root <project>` matches words in names, paths and descriptions. It needs no model and no network.
