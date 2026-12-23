@@ -43,10 +43,16 @@ jobs:
           PRE=""
           case "$TAG" in *-*) PRE="--prerelease" ;; esac
           gh release create "$TAG" ./*.tgz --title "$TAG" --generate-notes $PRE
+      # setup-node writes the .npmrc line that reads NODE_AUTH_TOKEN for this registry.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          registry-url: https://npm.pkg.github.com
+          scope: '@bonasnelson'
       - name: Publish to GitHub Packages
         env:
           NODE_AUTH_TOKEN: ${{ github.token }}
         run: |
           # GitHub Packages only takes scoped names that match the owner.
           npm pkg set name="@bonasnelson/knowledge-graph-everything"
-          npm publish --registry=https://npm.pkg.github.com --ignore-scripts
+          npm publish --ignore-scripts

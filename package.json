@@ -1,6 +1,6 @@
 {
   "name": "knowledge-graph-everything",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Build one canonical knowledge graph of a codebase and export it to Neo4j, Obsidian and other formats.",
   "license": "MIT",
   "author": "King Bonas",
