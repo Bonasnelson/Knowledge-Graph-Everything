@@ -3,6 +3,8 @@ import { mkdir, open, readFile, rm, stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { resolveConfig, type UserConfig } from './config.js';
 import { projectNameOf, resolveAndValidate } from './core/pipeline.js';
+import { applyOverlay, parseOverlay } from './scip.js';
+import { validateGraph } from './validate.js';
 import type { FileRecord, Problem, RunRecord } from './contracts.js';
 import type { Entity } from './schema.js';
 import { parseEntityId } from './ids.js';
@@ -66,9 +68,11 @@ export interface BuildReport {
   unresolved: number;
   /** Validator warnings. Validator errors abort the run instead. */
   warnings: Problem[];
+  /** Present when an imported SCIP index is stored: what it added to this graph. */
+  scip?: { added: number; confirmed: number; stale: number };
 }
 
-async function acquireLock(path: string): Promise<() => Promise<void>> {
+export async function acquireLock(path: string): Promise<() => Promise<void>> {
   await mkdir(dirname(path), { recursive: true });
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
@@ -198,7 +202,18 @@ async function run(opts: BuildOptions, force: boolean): Promise<BuildReport> {
         const raw = await store.rawRecords();
         const rootPkg = scanned.files.find((f) => f.path === 'package.json')?.content;
         const projectName = projectNameOf(rootPkg, basename(root));
-        const { graph, problems } = resolveAndValidate({ projectName, files: scanned.files, entities: raw.entities, refs: raw.refs });
+        const resolved = resolveAndValidate({ projectName, files: scanned.files, entities: raw.entities, refs: raw.refs });
+        let graph = resolved.graph;
+        let problems = resolved.problems;
+        // Edges from an imported SCIP index are re-applied on every run; the ones whose files changed fall away until the next import.
+        const overlay = parseOverlay(await store.getMeta('scip'));
+        let scip: BuildReport['scip'];
+        if (overlay !== undefined) {
+          const applied = applyOverlay(graph, overlay, new Map(scanned.files.map((f) => [f.path, f.hash])));
+          graph = applied.graph;
+          problems = validateGraph(graph);
+          scip = { added: applied.added, confirmed: applied.confirmed, stale: applied.stale };
+        }
         const errors = problems.filter((p) => p.severity === 'error');
         if (errors.length > 0) {
           throw new BuildError('invalid-graph', `graph failed validation (${errors.length} errors)`, errors);
@@ -239,6 +254,7 @@ async function run(opts: BuildOptions, force: boolean): Promise<BuildReport> {
           relationships: graph.relationships.length,
           unresolved: graph.unresolved.length,
           warnings: problems.filter((p) => p.severity === 'warning'),
+          ...(scip === undefined ? {} : { scip }),
         };
       });
     } finally {

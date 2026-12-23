@@ -21,6 +21,7 @@ One canonical knowledge graph of a codebase, with evidence for every edge, expor
 - [The graph model](#the-graph-model)
 - [Commands](#commands)
 - [Questions about a change](#questions-about-a-change)
+- [Compiler-grade edges (SCIP)](#compiler-grade-edges-scip)
 - [Export formats](#export-formats)
 - [Architecture rules](#architecture-rules)
 - [Agent access (MCP)](#agent-access-mcp)
@@ -178,6 +179,18 @@ kg diff base.db --markdown --fail-on cycles,layers
 **How is the code grouped?** `kg analyze communities` clusters the file graph (Louvain, deterministic) and `--suggest-layers` turns the groups into rules you can paste into `kg.config.json`.
 
 **What looks unused?** `kg analyze unused` lists exported functions, classes, enums and variables that no other file imports by name, and files nothing imports. Entry points, tests, declaration files and config files are not listed as unused files. Treat the list as candidates: dynamic imports, public APIs and files that a framework finds by name leave no edge.
+
+## Compiler-grade edges (SCIP)
+
+The extractors read each file on its own, so some `calls` and `references` edges are 0.6 guesses. A language indexer that runs the real compiler can settle them. `kg scip import <index.scip>` reads a [SCIP](https://github.com/sourcegraph/scip) index (for TypeScript, `npx @sourcegraph/scip-typescript index`, run from the same root as the graph) and layers it over the graph:
+
+- an edge the graph already has is raised to confidence 1.0 and marked `confirmedBy: scip`;
+- a use the extractor missed becomes a new edge at 1.0: `calls` between functions and methods, `references` from the using file to what it uses, and `extends` or `implements` where the index says a type implements another;
+- an import the index confirms raises the file link to 1.0. SCIP never deletes or lowers an edge.
+
+The index is stored in the graph file and applied again after every `kg build` and `kg update`, so it survives rebuilds. An edge is dropped (and counted in the build report) when either of its files has changed since the import; run the import again to refresh. `kg scip clear` removes it. Edges still follow the validator's rules, so a use inside a class body or at top level becomes a file-level `references`, and method-level override relations are left out.
+
+Limits: paths are matched literally, so index from the same root; uses of names declared outside the indexed files (libraries) are not imported; the index must be under 512 MiB. Tried with scip-typescript on a small project; other indexers are untested.
 
 ## Export formats
 
@@ -362,7 +375,7 @@ scan  →  extract  →  resolve  →  validate  →  store  →  export / analy
 1. **Scan** walks the project, honours ignore files, skips the secret deny-list, and hashes content.
 2. **Extract** reads each changed file with a per-language extractor (the TypeScript compiler API; tree-sitter for Python, Go, Java, C#, PHP and Rust) and produces entities and unresolved references with evidence.
 3. **Resolve** runs globally on every build, so a move or delete in one file corrects links in others. Imports, calls and inheritance are matched to entities; the rest is listed as unresolved with a reason.
-4. **Validate** checks structural rules before anything is written.
+4. **Validate** checks structural rules before anything is written. An imported SCIP index is applied just before this step.
 5. **Store** keeps the graph in a SQLite file. `better-sqlite3` is used when it loads; otherwise the pure-JavaScript `sql.js` fallback runs with the same file format, atomic writes and a lock against concurrent writers.
 6. **Export, analyze and serve** work on the stored graph, never on the sources.
 

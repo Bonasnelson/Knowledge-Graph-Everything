@@ -1,5 +1,6 @@
 import type { Graph, RunRecord } from './contracts.js';
 import type { BuildReport } from './build.js';
+import type { ScipImportResult } from './scip-import.js';
 import { safePrint } from './redact.js';
 import type { Staleness } from './stale.js';
 
@@ -91,12 +92,26 @@ export function formatSummary(s: GraphSummary): string {
 
 const LIST_CAP = 20;
 
+export function formatScipImport(r: ScipImportResult): string {
+  const s = r.summary;
+  const lines = [
+    `Imported a SCIP index${r.tool === undefined ? '' : ` from ${safePrint(r.tool)}`}: ${s.matched} of ${s.documents} documents are files in this graph.`,
+    `Edges in the index: ${s.edges.calls} calls, ${s.edges.references} references, ${s.edges.extends} extends, ${s.edges.implements} implements; ${s.confirmedPairs} file links confirmed.`,
+    `Applied to the graph: ${r.report.scip?.added ?? 0} new edges, ${r.report.scip?.confirmed ?? 0} existing edges raised to confidence 1.0.`,
+    `Left out: ${s.external} uses of names declared outside the indexed files; ${s.dropped} that the graph's edge rules do not allow.`,
+  ];
+  return lines.join('\n');
+}
+
 export function formatBuild(mode: 'build' | 'update', r: BuildReport): string {
   const lines = [
     `${mode === 'build' ? 'Built' : 'Updated'} "${safePrint(r.projectName)}" (storage: ${r.engine})`,
     `Files: ${r.filesScanned} scanned, ${r.filesChanged} changed, ${r.filesDeleted} deleted, ${r.filesMoved} moved`,
     `Graph: ${r.entities} entities, ${r.relationships} relationships, ${r.unresolved} unresolved references`,
   ];
+  if (r.scip !== undefined) {
+    lines.push(`SCIP: ${r.scip.added} edges added, ${r.scip.confirmed} confirmed${r.scip.stale > 0 ? `, ${r.scip.stale} dropped because their files changed (run "kg scip import" again)` : ''}`);
+  }
   if (r.truncated) lines.push('Warning: the file limit stopped the scan; files past the limit were not read or deleted.');
   if (r.skipped.length > 0) {
     lines.push(`Skipped ${r.skipped.length} files (content not read):`);

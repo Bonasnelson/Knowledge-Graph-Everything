@@ -1,4 +1,6 @@
 export { buildGraph, updateGraph, BuildError } from './build.js';
+export { importScip, clearScip } from './scip-import.js';
+export { decodeScip, buildOverlay, applyOverlay, ScipError } from './scip.js';
 export type { BuildOptions, BuildReport } from './build.js';
 export { openStore, readGraph, StoreError } from './store.js';
 export type { KgStore } from './store.js';

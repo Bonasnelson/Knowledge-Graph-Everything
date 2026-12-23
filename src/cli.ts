@@ -25,7 +25,8 @@ import { exportGraph, FORMATS } from './export/index.js';
 import { ExportError } from './export/writer.js';
 import { checkLayers, parseLayers } from './layers.js';
 import { redact, safePrint } from './redact.js';
-import { formatBuild, formatSummary, summarize } from './report.js';
+import { formatBuild, formatScipImport, formatSummary, summarize } from './report.js';
+import { clearScip, importScip } from './scip-import.js';
 import { staleOf } from './stale.js';
 import { ENTITY_KINDS, type EntityKind } from './schema.js';
 import { openStore, readGraph, StoreError, type KgStore } from './store.js';
@@ -251,6 +252,28 @@ export async function runCli(argv: string[], io: Io): Promise<number> {
       if (o.markdown) line(formatDiffMarkdown(diff, { limit: o.limit }));
       else emit(diff, () => formatDiffText(diff, o.limit), !!o.json);
       if ((failOn.has('cycles') && diff.cycles.added.length > 0) || (failOn.has('layers') && (diff.layerViolations?.added.length ?? 0) > 0)) code = EXIT_FINDINGS;
+    });
+
+  const scipCmd = program.command('scip').description('Edges resolved by a compiler-backed indexer (SCIP), added to the graph at confidence 1.0.');
+  scipCmd
+    .command('import <index>')
+    .description('Read a SCIP index (for example index.scip from scip-typescript, scip-java or rust-analyzer) and add its calls, references, extends and implements edges. Run "kg build" first. The edges are applied again on every update; those whose files changed are dropped until you import again.')
+    .addOption(rootOption()).addOption(dbOption()).addOption(jsonOption())
+    .action(async (index: string, o: { root: string; db?: string; json?: boolean }) => {
+      const root = resolve(io.cwd, o.root);
+      const user = await loadConfigFile(root);
+      const r = await importScip(resolve(io.cwd, index), { root, dbPath: o.db ? resolve(io.cwd, o.db) : undefined, user });
+      emit(r, () => formatScipImport(r), !!o.json);
+    });
+  scipCmd
+    .command('clear')
+    .description('Forget the imported SCIP index and take its edges out of the graph.')
+    .addOption(rootOption()).addOption(dbOption()).addOption(jsonOption())
+    .action(async (o: { root: string; db?: string; json?: boolean }) => {
+      const root = resolve(io.cwd, o.root);
+      const user = await loadConfigFile(root);
+      const report = await clearScip({ root, dbPath: o.db ? resolve(io.cwd, o.db) : undefined, user });
+      emit(report, () => formatBuild('update', report), !!o.json);
     });
 
   const analyze = program.command('analyze').description('Questions about the stored graph.');

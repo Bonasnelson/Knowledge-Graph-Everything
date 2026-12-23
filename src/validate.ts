@@ -26,6 +26,12 @@ const ENDPOINTS: Record<RelType, { source: Kinds; target: Kinds }> = {
   'relates-to': { source: GLOBAL_KINDS, target: GLOBAL_KINDS },
 };
 
+/** Whether the graph's rules allow a relationship of this type between entities of these kinds. */
+export function endpointAllowed(type: RelType, sourceKind: EntityKind, targetKind: EntityKind): boolean {
+  const rule = ENDPOINTS[type];
+  return rule.source.includes(sourceKind) && rule.target.includes(targetKind);
+}
+
 /** Entities that legitimately have no container. */
 const ROOTS: Kinds = ['project', 'external-module', ...GLOBAL_KINDS];
 
